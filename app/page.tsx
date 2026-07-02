@@ -107,22 +107,81 @@ function HomeHero({
   openPrompt: (prompt: PromptItem) => void;
 }) {
   return (
-    <section className="relative overflow-hidden border-b border-line bg-white">
-      <div className="absolute inset-x-0 top-0 h-40 bg-[linear-gradient(180deg,rgba(20,184,166,0.12),rgba(255,255,255,0))]" />
-      <div className="relative mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_520px] lg:py-12">
+    <section className="relative overflow-hidden border-b border-line bg-[linear-gradient(180deg,#ffffff_0%,#E9FBF8_55%,#F5F8FA_100%)] text-ink">
+      {/* Atmospheric backdrop: soft brand tint + grid */}
+      <div className="pointer-events-none absolute inset-0">
+        <div className="absolute -right-32 -top-40 h-[520px] w-[520px] rounded-full bg-brand-500/15 blur-[120px]" />
+        <div className="absolute -left-24 bottom-0 h-[380px] w-[380px] rounded-full bg-ocean-500/10 blur-[120px]" />
+        <div
+          className="absolute inset-0 opacity-[0.04]"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, #17202A 1px, transparent 1px), linear-gradient(to bottom, #17202A 1px, transparent 1px)",
+            backgroundSize: "56px 56px"
+          }}
+        />
+      </div>
+
+      {/* Local keyframes (scoped, with reduced-motion fallback) */}
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+            @keyframes heroFadeUp {
+              0% { opacity: 0; transform: translate3d(0, 18px, 0); }
+              100% { opacity: 1; transform: translate3d(0, 0, 0); }
+            }
+            @keyframes heroImageIn {
+              0% { opacity: 0; transform: scale(1.08); }
+              100% { opacity: 1; transform: scale(1); }
+            }
+            @keyframes heroFloat {
+              0%, 100% { transform: translateY(0); }
+              50% { transform: translateY(-6px); }
+            }
+            .hero-fade-up { opacity: 0; animation: heroFadeUp 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+            .hero-image-in { opacity: 0; animation: heroImageIn 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+            .hero-float { animation: heroFloat 5s ease-in-out infinite; }
+            @media (prefers-reduced-motion: reduce) {
+              .hero-fade-up, .hero-image-in { opacity: 1 !important; animation: none !important; transform: none !important; }
+              .hero-float { animation: none !important; }
+            }
+          `
+        }}
+      />
+
+      <div className="relative mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:px-6 lg:grid-cols-[minmax(0,1fr)_540px] lg:py-20">
+        {/* Left: copy column */}
         <div className="flex min-w-0 flex-col justify-center">
-          <div className="mb-4 inline-flex w-fit items-center gap-2 rounded-full border border-brand-100 bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700 shadow-sm">
+          <div
+            className="hero-fade-up mb-5 inline-flex w-fit items-center gap-2 rounded-full border border-brand-100 bg-brand-50 px-3.5 py-1.5 text-sm font-semibold text-brand-700 shadow-sm"
+            style={{ animationDelay: "60ms" }}
+          >
             <TrendingUp size={16} />
             精选可复用 Prompt · 一键生成同款
           </div>
-          <h1 className="max-w-3xl text-4xl font-semibold leading-tight text-ink sm:text-5xl lg:text-[56px]">
-            AI 生图 Prompt 灵感库
+
+          <h1
+            className="hero-fade-up max-w-3xl text-5xl font-semibold leading-[1.05] tracking-tight text-ink sm:text-6xl lg:text-7xl"
+            style={{ animationDelay: "140ms" }}
+          >
+            AI 生图
+            <br />
+            <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-brand-600 bg-clip-text text-transparent">
+              Prompt 灵感库
+            </span>
           </h1>
-          <p className="mt-4 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg">
+
+          <p
+            className="hero-fade-up mt-5 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg"
+            style={{ animationDelay: "220ms" }}
+          >
             浏览真实生成案例，复制高质量提示词，快速复刻人像、海报、电商图、角色设定和品牌视觉。灵感、参数与生成入口放在同一个地方。
           </p>
 
-          <div className="mt-7 flex max-w-2xl items-center rounded-2xl border border-line bg-white p-2 shadow-[0_18px_60px_rgba(15,23,42,0.08)] transition focus-within:border-brand-200 focus-within:shadow-[0_22px_70px_rgba(20,184,166,0.16)]">
+          <div
+            className="hero-fade-up mt-8 flex max-w-2xl items-center rounded-2xl border border-line bg-white p-2 shadow-[0_18px_60px_rgba(15,23,42,0.08)] transition focus-within:border-brand-200 focus-within:shadow-[0_22px_70px_rgba(20,184,166,0.16)]"
+            style={{ animationDelay: "300ms" }}
+          >
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-mist text-slate-400">
               <Search size={19} />
             </div>
@@ -139,7 +198,10 @@ function HomeHero({
             </Link>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-2">
+          <div
+            className="hero-fade-up mt-4 flex flex-wrap gap-2"
+            style={{ animationDelay: "380ms" }}
+          >
             {popularTags.slice(0, 8).map((item) => (
               <Link
                 key={item}
@@ -151,40 +213,49 @@ function HomeHero({
             ))}
           </div>
 
-          <div className="mt-7 grid max-w-2xl grid-cols-3 overflow-hidden rounded-2xl border border-line bg-mist/70">
+          <div
+            className="hero-fade-up mt-9 grid max-w-2xl grid-cols-3 overflow-hidden rounded-2xl border border-line bg-white/70 backdrop-blur"
+            style={{ animationDelay: "460ms" }}
+          >
             {[
               ["500+", "精选案例"],
               ["12.8k", "生成复刻"],
               ["10 积分", "单次起用"]
             ].map(([value, label], index) => (
               <div key={label} className={`p-4 ${index > 0 ? "border-l border-line" : ""}`}>
-                <p className="text-lg font-semibold text-ink sm:text-2xl">{value}</p>
+                <p className="text-xl font-semibold text-ink sm:text-3xl">{value}</p>
                 <p className="mt-1 text-xs font-medium text-slate-500 sm:text-sm">{label}</p>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="relative min-h-[420px] lg:min-h-[500px]">
-          <div className="absolute right-4 top-3 z-10 hidden rounded-full border border-line bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm backdrop-blur sm:inline-flex">
+        {/* Right: cinematic image grid + floating accents */}
+        <div className="relative min-h-[420px] lg:min-h-[540px]">
+          <div
+            className="hero-fade-up absolute right-4 top-3 z-20 hidden rounded-full border border-line bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm backdrop-blur sm:inline-flex"
+            style={{ animationDelay: "200ms" }}
+          >
             今日热门案例
           </div>
+
           <div className="grid h-full grid-cols-[1fr_0.78fr] gap-3 sm:gap-4">
             {heroPrompts.map((prompt, index) => (
               <button
                 key={prompt.id}
                 type="button"
                 onClick={() => openPrompt(prompt)}
-                className={`group relative overflow-hidden rounded-[20px] border border-line bg-white text-left shadow-soft transition duration-300 hover:-translate-y-1 hover:shadow-[0_24px_70px_rgba(15,23,42,0.16)] ${
+                className={`hero-image-in group relative overflow-hidden rounded-[20px] border border-line bg-white text-left shadow-soft transition duration-300 hover:-translate-y-1 hover:shadow-[0_24px_70px_rgba(15,23,42,0.16)] ${
                   index === 0 ? "row-span-2 min-h-[420px]" : "min-h-[200px]"
                 }`}
+                style={{ animationDelay: `${300 + index * 120}ms` }}
               >
                 <Image
                   src={prompt.image}
                   alt={prompt.title}
                   fill
                   sizes={index === 0 ? "(max-width: 1024px) 55vw, 330px" : "(max-width: 1024px) 35vw, 180px"}
-                  className="object-cover transition duration-500 group-hover:scale-105"
+                  className="object-cover transition duration-[1200ms] ease-out group-hover:scale-[1.06]"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-ink/82 via-ink/16 to-transparent" />
                 <div className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/92 px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-sm backdrop-blur">
@@ -205,7 +276,10 @@ function HomeHero({
             ))}
           </div>
 
-          <div className="absolute -bottom-4 left-5 hidden max-w-[260px] rounded-2xl border border-line bg-white/95 p-3 shadow-[0_18px_60px_rgba(15,23,42,0.18)] backdrop-blur md:block">
+          <div
+            className="hero-float hero-fade-up absolute -bottom-4 left-5 hidden max-w-[260px] rounded-2xl border border-line bg-white/95 p-3 shadow-[0_18px_60px_rgba(15,23,42,0.18)] backdrop-blur md:block"
+            style={{ animationDelay: "560ms" }}
+          >
             <div className="flex items-center gap-3">
               <div className="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-700">
                 <ImageIcon size={18} />
@@ -217,7 +291,10 @@ function HomeHero({
             </div>
           </div>
 
-          <div className="absolute -right-2 bottom-14 hidden rounded-2xl border border-line bg-white/95 p-3 shadow-[0_18px_60px_rgba(15,23,42,0.14)] backdrop-blur lg:block">
+          <div
+            className="hero-float hero-fade-up absolute -right-2 bottom-14 hidden rounded-2xl border border-line bg-white/95 p-3 shadow-[0_18px_60px_rgba(15,23,42,0.14)] backdrop-blur lg:block"
+            style={{ animationDelay: "640ms", animationDuration: "5.5s" }}
+          >
             <div className="flex items-center gap-2 text-sm font-semibold text-ink">
               <Layers size={17} className="text-brand-600" />
               多风格模板持续更新
