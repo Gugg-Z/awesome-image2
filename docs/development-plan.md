@@ -8,10 +8,10 @@ PromptBay 是一个 AI 生图 Prompt 市集。用户可以浏览、搜索、复�
 
 ## 当前状态
 
-- 当前阶段：阶段 9 已完成。
+- 当前阶段：阶段 10 部分完成。
 - 当前形态：Next.js 前端 + API 原型，已具备数据库模型、Prompt 内容系统、投稿审核、积分扣除、模拟生成、后台管理、Demo 登录和 mock 充值闭环。
 - 当前数据：`data/cases.json` 和 `data/images` 作为种子数据和 fallback 数据源；正式内容以数据库为准。
-- 当前重点：从原型走向生产化，需要补齐生产支付、对象存储、分页瀑布流、部署配置和权限收口。
+- 当前重点：从原型走向生产化，需要补齐生产支付、对象存储、图片缩略图/CDN、部署配置和权限收口。
 
 ## 已完成阶段
 
@@ -112,6 +112,16 @@ PromptBay 是一个 AI 生图 Prompt 市集。用户可以浏览、搜索、复�
 - 增加 `pnpm db:setup` 初始化脚本。
 - 增加阶段 9 初始化说明文档。
 
+### 阶段 10：生产级瀑布流和图片资源优化（部分完成）
+
+- `/api/prompts` 增加 cursor 分页能力。
+- Prompt 列表接口返回 `nextCursor` 和 `hasMore`。
+- `/explore` 首次加载 24 条 Prompt。
+- `/explore` 滑动到底后每次追加 24 条 Prompt。
+- `/explore` 接入 `masonic` 实现成熟第三方虚拟瀑布流。
+- 数据库增加适配热门排序和最新排序的复合索引。
+- 保留待完成项：缩略图/CDN、图片尺寸字段和列表接口缓存。
+
 ## 最近变更
 
 ### Prompt 卡片改为当前页预览弹层
@@ -136,6 +146,24 @@ PromptBay 是一个 AI 生图 Prompt 市集。用户可以浏览、搜索、复�
 - `/api/prompts` 返回后再渲染“热门精选”和“最新上架”。
 - API 失败时才 fallback 到本地 mock 数据。
 - 目的：避免刷新首页时先显示一批 fallback 图片，然后又切换成 API 图片造成视觉闪烁。
+
+### 探索页 cursor 分页与虚拟瀑布流
+
+- `/explore` 不再使用 `lib/mock-data.ts` 作为首屏初始渲染数据。
+- 首屏先展示瀑布流 skeleton 卡片，接口返回后再渲染真实 Prompt。
+- 首次请求 24 条，滑动到底后继续按 24 条追加。
+- `/api/prompts` 支持 cursor 参数，返回 `nextCursor` 和 `hasMore`。
+- `/explore` 使用 `masonic` 实现虚拟瀑布流，避免累计渲染大量 DOM 卡片。
+- API 失败时才 fallback 到本地 mock 数据。
+- 数据库补充热门/最新排序的复合索引，适配 10000+ Prompt 规模。
+
+### 本地开发数据源性能修正
+
+- 排查发现首页和 `/explore` 变慢的主因是 `/api/prompts` 每次先等待 Prisma/PostgreSQL 连接失败，再 fallback 到本地 JSON。
+- 本地开发默认使用 `PROMPT_DATA_SOURCE=local`，直接读取 `data/cases.json`。
+- 生产环境默认使用数据库；也可通过 `PROMPT_DATA_SOURCE=db` 强制启用数据库读取。
+- 增加 `PROMPT_DB_TIMEOUT_MS` 和 `PROMPT_DB_COOLDOWN_MS`，用于 `auto/db` 模式下数据库慢响应保护。
+- 本地接口响应从约 4.1 秒降至约 80-100 毫秒。
 
 ### 引入真实 Prompt 案例 500-508
 
@@ -186,8 +214,6 @@ PromptBay 是一个 AI 生图 Prompt 市集。用户可以浏览、搜索、复�
 
 ### P0：上线前必须完成
 
-- 实现 `/api/prompts` cursor 分页。
-- `/explore` 支持滚动加载下一页。
 - 图片列表使用缩略图，不直接使用原图。
 - 接入对象存储和 CDN。
 - 增加生产级支付订单模型。
@@ -224,12 +250,17 @@ PromptBay 是一个 AI 生图 Prompt 市集。用户可以浏览、搜索、复�
 
 目标：让多用户同时浏览时，浏览器和服务器都能稳定承受。
 
-计划：
+已完成：
 
 - `/api/prompts` 增加 cursor 参数。
 - 返回 `nextCursor`。
 - `/explore` 实现滚动到底加载下一页。
-- 每页默认返回 20-30 条。
+- 每页默认返回 24 条。
+- `/explore` 接入 `masonic` 虚拟瀑布流。
+- 增加热门排序和最新排序的数据库复合索引。
+
+剩余计划：
+
 - 首页和瀑布流只加载缩略图。
 - 增加图片尺寸字段：width、height、thumbnailUrl、previewUrl、originalUrl。
 - 图片资源迁移到对象存储和 CDN。
@@ -322,6 +353,8 @@ PromptBay 是一个 AI 生图 Prompt 市集。用户可以浏览、搜索、复�
 - 内容迁移和备份材料。
 
 不建议把 JSON 当正式内容库，因为审核、统计、积分分成、搜索、上下架和后台管理都需要数据库支持。
+
+开发环境可使用 `PROMPT_DATA_SOURCE=local` 直接读取本地 JSON，避免未启动 PostgreSQL 时接口等待数据库连接失败。生产环境默认走数据库。
 
 ### 瀑布流加载方式
 

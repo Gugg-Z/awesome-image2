@@ -2,12 +2,24 @@ import { prisma } from "@/lib/prisma";
 import { prompts as mockPrompts, type PromptItem } from "@/lib/mock-data";
 import { getLocalDataPrompts } from "@/lib/data-prompts";
 
+const PROMPT_DB_TIMEOUT_MS = Number(process.env.PROMPT_DB_TIMEOUT_MS ?? 800);
+const PROMPT_DB_COOLDOWN_MS = Number(process.env.PROMPT_DB_COOLDOWN_MS ?? 30000);
+const PROMPT_DATA_SOURCE = process.env.PROMPT_DATA_SOURCE ?? (process.env.NODE_ENV === "production" ? "db" : "local");
+let promptDbUnavailableUntil = 0;
+
 export type PromptListOptions = {
   query?: string;
   category?: string;
   tag?: string;
   sort?: "hot" | "latest";
   limit?: number;
+  cursor?: string;
+};
+
+export type PromptListPage = {
+  prompts: PromptItem[];
+  nextCursor: string | null;
+  hasMore: boolean;
 };
 
 export type PromptSubmissionInput = {
@@ -37,7 +49,8 @@ export type BulkPromptInput = {
 };
 
 export async function listPrompts(options: PromptListOptions = {}) {
-  try {
+  return runPromptDbRead(
+    async () => {
     const where = publishedPromptWhere(options);
     const prompts = await prisma.prompt.findMany({
       where,
@@ -47,13 +60,42 @@ export async function listPrompts(options: PromptListOptions = {}) {
     });
 
     return prompts.map(mapPromptRecord);
-  } catch {
-    return listMockPrompts(options);
-  }
+    },
+    () => listMockPrompts(options)
+  );
+}
+
+export async function listPromptsPage(options: PromptListOptions = {}): Promise<PromptListPage> {
+  const limit = normalizePromptLimit(options.limit);
+  const sort = options.sort ?? "hot";
+  const cursor = decodePromptCursor(options.cursor);
+
+  return runPromptDbRead(
+    async () => {
+    const where = publishedPromptWhere(options, cursor);
+    const records = await prisma.prompt.findMany({
+      where,
+      include: promptInclude,
+      orderBy: orderByFor(sort),
+      take: limit + 1
+    });
+    const pageRecords = records.slice(0, limit);
+    const hasMore = records.length > limit;
+    const lastRecord = pageRecords[pageRecords.length - 1];
+
+    return {
+      prompts: pageRecords.map(mapPromptRecord),
+      nextCursor: hasMore && lastRecord ? encodeDbPromptCursor(lastRecord, sort) : null,
+      hasMore
+    };
+    },
+    () => listMockPromptsPage(options, limit)
+  );
 }
 
 export async function getPromptById(idOrSlug: string) {
-  try {
+  return runPromptDbRead(
+    async () => {
     const prompt = await prisma.prompt.findFirst({
       where: {
         OR: [{ id: idOrSlug }, { slug: idOrSlug }],
@@ -64,13 +106,14 @@ export async function getPromptById(idOrSlug: string) {
     });
 
     return prompt ? mapPromptRecord(prompt) : getMockPromptById(idOrSlug);
-  } catch {
-    return getMockPromptById(idOrSlug);
-  }
+    },
+    () => getMockPromptById(idOrSlug)
+  );
 }
 
 export async function recordPromptCopy(idOrSlug: string) {
-  try {
+  return runPromptDbRead(
+    async () => {
     const prompt = await prisma.prompt.findFirst({
       where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
       select: { id: true }
@@ -85,9 +128,9 @@ export async function recordPromptCopy(idOrSlug: string) {
     });
 
     return mapPromptRecord(updated);
-  } catch {
-    return getMockPromptById(idOrSlug);
-  }
+    },
+    () => getMockPromptById(idOrSlug)
+  );
 }
 
 export async function createPromptSubmission(input: PromptSubmissionInput) {
@@ -292,6 +335,7 @@ const promptInclude = {
 };
 
 type PromptRecord = {
+  id: string;
   slug: string;
   title: string;
   category: string;
@@ -303,6 +347,7 @@ type PromptRecord = {
   costCredits: number;
   usageCount: number;
   likeCount: number;
+  createdAt: Date;
   author: {
     name: string | null;
     email: string | null;
@@ -315,7 +360,19 @@ type PromptRecord = {
   }>;
 };
 
-function publishedPromptWhere(options: PromptListOptions) {
+type PromptCursor =
+  | {
+      mode: "db";
+      sort: "hot" | "latest";
+      value: number | string;
+      id: string;
+    }
+  | {
+      mode: "mock";
+      offset: number;
+    };
+
+function publishedPromptWhere(options: PromptListOptions, cursor?: PromptCursor | null) {
   const and: any[] = [
     { reviewStatus: "APPROVED" },
     { publishStatus: "PUBLISHED" }
@@ -339,12 +396,17 @@ function publishedPromptWhere(options: PromptListOptions) {
     });
   }
 
+  const cursorWhere = dbCursorWhere(options.sort ?? "hot", cursor);
+  if (cursorWhere) {
+    and.push(cursorWhere);
+  }
+
   return { AND: and };
 }
 
 function orderByFor(sort: PromptListOptions["sort"]) {
-  if (sort === "latest") return { createdAt: "desc" as const };
-  return { usageCount: "desc" as const };
+  if (sort === "latest") return [{ createdAt: "desc" as const }, { id: "desc" as const }];
+  return [{ usageCount: "desc" as const }, { id: "desc" as const }];
 }
 
 function mapPromptRecord(prompt: PromptRecord): PromptItem {
@@ -373,6 +435,10 @@ function mapPromptRecord(prompt: PromptRecord): PromptItem {
 }
 
 function listMockPrompts(options: PromptListOptions) {
+  return listMockPromptsPage(options, options.limit ?? Number.MAX_SAFE_INTEGER).prompts;
+}
+
+function listMockPromptsPage(options: PromptListOptions, limit = normalizePromptLimit(options.limit)): PromptListPage {
   const sourcePrompts = getLocalDataPrompts().length ? getLocalDataPrompts() : mockPrompts;
   const filtered = sourcePrompts.filter((prompt) => {
     const matchQuery =
@@ -390,7 +456,16 @@ function listMockPrompts(options: PromptListOptions) {
       ? filtered
       : [...filtered].sort((a, b) => b.uses - a.uses);
 
-  return sorted.slice(0, options.limit ?? sorted.length);
+  const cursor = decodePromptCursor(options.cursor);
+  const offset = cursor?.mode === "mock" ? cursor.offset : 0;
+  const page = sorted.slice(offset, offset + limit);
+  const nextOffset = offset + page.length;
+
+  return {
+    prompts: page,
+    nextCursor: nextOffset < sorted.length ? encodePromptCursor({ mode: "mock", offset: nextOffset }) : null,
+    hasMore: nextOffset < sorted.length
+  };
 }
 
 function getMockPromptById(idOrSlug: string) {
@@ -444,4 +519,99 @@ function slugify(input: string) {
     .replace(/^-+|-+$/g, "");
 
   return slug || `prompt-${Date.now()}`;
+}
+
+function normalizePromptLimit(limit?: number) {
+  const defaultLimit = 24;
+  const maxLimit = 48;
+
+  if (!Number.isFinite(limit)) return defaultLimit;
+  return Math.max(1, Math.min(Math.floor(limit!), maxLimit));
+}
+
+function dbCursorWhere(sort: "hot" | "latest", cursor?: PromptCursor | null) {
+  if (!cursor || cursor.mode !== "db" || cursor.sort !== sort) return null;
+
+  if (sort === "latest") {
+    const createdAt = new Date(String(cursor.value));
+    if (Number.isNaN(createdAt.getTime())) return null;
+
+    return {
+      OR: [
+        { createdAt: { lt: createdAt } },
+        { createdAt, id: { lt: cursor.id } }
+      ]
+    };
+  }
+
+  const usageCount = Number(cursor.value);
+  if (!Number.isFinite(usageCount)) return null;
+
+  return {
+    OR: [
+      { usageCount: { lt: usageCount } },
+      { usageCount, id: { lt: cursor.id } }
+    ]
+  };
+}
+
+function encodeDbPromptCursor(prompt: PromptRecord, sort: "hot" | "latest") {
+  return encodePromptCursor({
+    mode: "db",
+    sort,
+    value: sort === "latest" ? prompt.createdAt.toISOString() : prompt.usageCount,
+    id: prompt.id
+  });
+}
+
+function encodePromptCursor(cursor: PromptCursor) {
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+function decodePromptCursor(cursor?: string | null): PromptCursor | null {
+  if (!cursor) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as PromptCursor;
+
+    if (parsed.mode === "mock" && Number.isFinite(parsed.offset)) return parsed;
+    if (
+      parsed.mode === "db" &&
+      (parsed.sort === "hot" || parsed.sort === "latest") &&
+      typeof parsed.id === "string"
+    ) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+async function runPromptDbRead<T>(readFromDb: () => Promise<T>, fallback: () => T) {
+  if (PROMPT_DATA_SOURCE === "local") {
+    return fallback();
+  }
+
+  if (Date.now() < promptDbUnavailableUntil) {
+    return fallback();
+  }
+
+  try {
+    return await withTimeout(readFromDb(), PROMPT_DB_TIMEOUT_MS);
+  } catch {
+    promptDbUnavailableUntil = Date.now() + PROMPT_DB_COOLDOWN_MS;
+    return fallback();
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number) {
+  let timeout: ReturnType<typeof setTimeout>;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => reject(new Error("Prompt database read timed out")), timeoutMs);
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeout));
 }

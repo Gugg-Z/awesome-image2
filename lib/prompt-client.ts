@@ -6,6 +6,7 @@ export async function fetchPrompts(params: {
   tag?: string;
   sort?: "hot" | "latest";
   limit?: number;
+  cursor?: string | null;
 } = {}) {
   const searchParams = new URLSearchParams();
 
@@ -14,6 +15,7 @@ export async function fetchPrompts(params: {
   if (params.tag) searchParams.set("tag", params.tag);
   if (params.sort) searchParams.set("sort", params.sort);
   if (params.limit) searchParams.set("limit", String(params.limit));
+  if (params.cursor) searchParams.set("cursor", params.cursor);
 
   const response = await fetch(`/api/prompts?${searchParams.toString()}`);
 
@@ -23,6 +25,8 @@ export async function fetchPrompts(params: {
 
   return (await response.json()) as {
     prompts: PromptItem[];
+    nextCursor?: string | null;
+    hasMore?: boolean;
     categories?: string[];
   };
 }

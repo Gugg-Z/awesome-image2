@@ -170,6 +170,8 @@ model Prompt {
 
   @@index([category])
   @@index([reviewStatus, publishStatus])
+  @@index([reviewStatus, publishStatus, usageCount, id])
+  @@index([reviewStatus, publishStatus, createdAt, id])
   @@index([source])
   @@index([authorId])
 }

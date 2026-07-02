@@ -3,7 +3,23 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Copy, Search, SlidersHorizontal, TrendingUp, WandSparkles } from "lucide-react";
+import {
+  ArrowRight,
+  Copy,
+  Facebook,
+  ImageIcon,
+  Instagram,
+  Layers,
+  Linkedin,
+  Moon,
+  Search,
+  Send,
+  Sparkles,
+  Sun,
+  TrendingUp,
+  Twitter,
+  WandSparkles
+} from "lucide-react";
 import { toast } from "sonner";
 import { PromptPreviewDialog } from "@/components/prompt-preview-dialog";
 import { SiteHeader } from "@/components/site-header";
@@ -17,6 +33,10 @@ export default function HomePage() {
   const [selectedPrompt, setSelectedPrompt] = useState<PromptItem | null>(null);
   const featuredPrompts = useMemo(() => [...items].sort((a, b) => b.uses - a.uses).slice(0, 5), [items]);
   const latestPrompts = useMemo(() => items.slice(0, 5), [items]);
+  const heroPrompts = useMemo(() => {
+    const source = featuredPrompts.length > 0 ? featuredPrompts : prompts;
+    return source.slice(0, 3);
+  }, [featuredPrompts]);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,63 +70,7 @@ export default function HomePage() {
     <div className="min-h-screen bg-mist">
       <SiteHeader />
       <main>
-        <section className="border-b border-line bg-white">
-          <div className="mx-auto grid max-w-7xl gap-7 px-4 py-8 sm:px-6 lg:grid-cols-[1fr_360px] lg:py-10">
-            <div className="max-w-3xl">
-              <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1.5 text-sm font-medium text-brand-700">
-                <TrendingUp size={16} />
-                发现、复制并一键生成同款 AI 图片
-              </div>
-              <h1 className="text-3xl font-semibold leading-tight text-ink sm:text-4xl">专业 AI 生图 Prompt 灵感库</h1>
-              <p className="mt-3 max-w-2xl text-base leading-7 text-slate-600">
-                浏览精选图片案例，复制可用 Prompt，或消耗积分直接生成同款。开发者与用户共同维护，投稿通过后获得积分奖励。
-              </p>
-              <div className="mt-6 flex max-w-2xl items-center rounded-xl border border-line bg-mist px-4 py-3">
-                <Search size={19} className="text-slate-400" />
-                <input
-                  className="ml-3 w-full bg-transparent text-sm outline-none placeholder:text-slate-400"
-                  placeholder="搜索 prompt、风格、场景..."
-                />
-                <Link href="/explore" className="ml-3 shrink-0 rounded-lg bg-ink px-3 py-1.5 text-sm font-medium text-white">
-                  搜索
-                </Link>
-              </div>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {popularTags.map((item) => (
-                  <Link
-                    key={item}
-                    href={`/explore?tag=${encodeURIComponent(item)}`}
-                    className="rounded-full border border-line bg-white px-3 py-1.5 text-sm text-slate-600 transition hover:border-brand-100 hover:bg-brand-50 hover:text-brand-700"
-                  >
-                    {item}
-                  </Link>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid gap-3 rounded-xl border border-line bg-mist p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-ink">今日概览</span>
-                <SlidersHorizontal size={17} className="text-brand-600" />
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  ["8", "精选分类"],
-                  ["12.8k", "生成次数"],
-                  ["30", "投稿奖励"]
-                ].map(([value, label]) => (
-                  <div key={label} className="rounded-lg bg-white p-3">
-                    <p className="text-lg font-semibold text-ink">{value}</p>
-                    <p className="mt-1 text-xs text-slate-500">{label}</p>
-                  </div>
-                ))}
-              </div>
-              <div className="rounded-lg bg-white p-3 text-sm leading-6 text-slate-600">
-                热门：产品海报、人像写真、室内设计、国风电商图。复制免费，站内生成按配置扣积分。
-              </div>
-            </div>
-          </div>
-        </section>
+        <HomeHero prompts={heroPrompts} openPrompt={setSelectedPrompt} />
 
         <section className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6">
           <HomePromptSection
@@ -129,8 +93,266 @@ export default function HomePage() {
           />
         </section>
       </main>
+      <HomeFooter />
       <PromptPreviewDialog prompt={selectedPrompt} onClose={() => setSelectedPrompt(null)} />
     </div>
+  );
+}
+
+function HomeHero({
+  prompts: heroPrompts,
+  openPrompt
+}: {
+  prompts: PromptItem[];
+  openPrompt: (prompt: PromptItem) => void;
+}) {
+  return (
+    <section className="relative overflow-hidden border-b border-line bg-white">
+      <div className="absolute inset-x-0 top-0 h-40 bg-[linear-gradient(180deg,rgba(20,184,166,0.12),rgba(255,255,255,0))]" />
+      <div className="relative mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_520px] lg:py-12">
+        <div className="flex min-w-0 flex-col justify-center">
+          <div className="mb-4 inline-flex w-fit items-center gap-2 rounded-full border border-brand-100 bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700 shadow-sm">
+            <TrendingUp size={16} />
+            精选可复用 Prompt · 一键生成同款
+          </div>
+          <h1 className="max-w-3xl text-4xl font-semibold leading-tight text-ink sm:text-5xl lg:text-[56px]">
+            AI 生图 Prompt 灵感库
+          </h1>
+          <p className="mt-4 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg">
+            浏览真实生成案例，复制高质量提示词，快速复刻人像、海报、电商图、角色设定和品牌视觉。灵感、参数与生成入口放在同一个地方。
+          </p>
+
+          <div className="mt-7 flex max-w-2xl items-center rounded-2xl border border-line bg-white p-2 shadow-[0_18px_60px_rgba(15,23,42,0.08)] transition focus-within:border-brand-200 focus-within:shadow-[0_22px_70px_rgba(20,184,166,0.16)]">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-mist text-slate-400">
+              <Search size={19} />
+            </div>
+            <input
+              className="ml-3 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-slate-400"
+              placeholder="搜索 prompt、风格、场景..."
+            />
+            <Link
+              href="/explore"
+              className="ml-3 inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-ink px-4 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-brand-700"
+            >
+              开始探索
+              <ArrowRight size={15} />
+            </Link>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {popularTags.slice(0, 8).map((item) => (
+              <Link
+                key={item}
+                href={`/explore?tag=${encodeURIComponent(item)}`}
+                className="rounded-full border border-line bg-white px-3 py-1.5 text-sm text-slate-600 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-100 hover:bg-brand-50 hover:text-brand-700"
+              >
+                {item}
+              </Link>
+            ))}
+          </div>
+
+          <div className="mt-7 grid max-w-2xl grid-cols-3 overflow-hidden rounded-2xl border border-line bg-mist/70">
+            {[
+              ["500+", "精选案例"],
+              ["12.8k", "生成复刻"],
+              ["10 积分", "单次起用"]
+            ].map(([value, label], index) => (
+              <div key={label} className={`p-4 ${index > 0 ? "border-l border-line" : ""}`}>
+                <p className="text-lg font-semibold text-ink sm:text-2xl">{value}</p>
+                <p className="mt-1 text-xs font-medium text-slate-500 sm:text-sm">{label}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="relative min-h-[420px] lg:min-h-[500px]">
+          <div className="absolute right-4 top-3 z-10 hidden rounded-full border border-line bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm backdrop-blur sm:inline-flex">
+            今日热门案例
+          </div>
+          <div className="grid h-full grid-cols-[1fr_0.78fr] gap-3 sm:gap-4">
+            {heroPrompts.map((prompt, index) => (
+              <button
+                key={prompt.id}
+                type="button"
+                onClick={() => openPrompt(prompt)}
+                className={`group relative overflow-hidden rounded-[20px] border border-line bg-white text-left shadow-soft transition duration-300 hover:-translate-y-1 hover:shadow-[0_24px_70px_rgba(15,23,42,0.16)] ${
+                  index === 0 ? "row-span-2 min-h-[420px]" : "min-h-[200px]"
+                }`}
+              >
+                <Image
+                  src={prompt.image}
+                  alt={prompt.title}
+                  fill
+                  sizes={index === 0 ? "(max-width: 1024px) 55vw, 330px" : "(max-width: 1024px) 35vw, 180px"}
+                  className="object-cover transition duration-500 group-hover:scale-105"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-ink/82 via-ink/16 to-transparent" />
+                <div className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/92 px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-sm backdrop-blur">
+                  <Sparkles size={13} />
+                  可生成同款
+                </div>
+                <div className="absolute inset-x-0 bottom-0 p-4 text-white">
+                  <p className="line-clamp-2 text-base font-semibold leading-6">{prompt.title}</p>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {prompt.tags.slice(0, index === 0 ? 3 : 2).map((tag) => (
+                      <span key={tag} className="rounded-full bg-white/18 px-2 py-1 text-xs font-medium backdrop-blur">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="absolute -bottom-4 left-5 hidden max-w-[260px] rounded-2xl border border-line bg-white/95 p-3 shadow-[0_18px_60px_rgba(15,23,42,0.18)] backdrop-blur md:block">
+            <div className="flex items-center gap-3">
+              <div className="grid h-10 w-10 place-items-center rounded-xl bg-brand-50 text-brand-700">
+                <ImageIcon size={18} />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-ink">复制、收藏、生成</p>
+                <p className="mt-0.5 text-xs text-slate-500">从案例进入完整 Prompt 工作流</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="absolute -right-2 bottom-14 hidden rounded-2xl border border-line bg-white/95 p-3 shadow-[0_18px_60px_rgba(15,23,42,0.14)] backdrop-blur lg:block">
+            <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <Layers size={17} className="text-brand-600" />
+              多风格模板持续更新
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function HomeFooter() {
+  const [themePreviewOn, setThemePreviewOn] = useState(true);
+
+  return (
+    <footer className="border-t border-line bg-white">
+      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
+        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-[1.25fr_1fr_1.1fr_1.1fr]">
+          <section>
+            <h2 className="text-3xl font-bold leading-tight text-ink">
+              Stay
+              <br />
+              Connected
+            </h2>
+            <p className="mt-5 max-w-xs text-base leading-7 text-slate-500">
+              订阅 PromptBay，获取最新提示词案例、热门生图风格和积分活动。
+            </p>
+            <form className="mt-6 flex h-10 max-w-xs items-center rounded-lg border border-line bg-white pl-3 shadow-sm">
+              <label htmlFor="footer-email" className="sr-only">
+                邮箱地址
+              </label>
+              <input
+                id="footer-email"
+                type="email"
+                placeholder="Enter your email"
+                className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-slate-400"
+              />
+              <button
+                type="button"
+                aria-label="订阅邮件"
+                className="mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink text-white transition hover:bg-brand-700"
+              >
+                <Send size={16} />
+              </button>
+            </form>
+          </section>
+
+          <section>
+            <h3 className="text-xl font-bold text-ink">Quick Links</h3>
+            <nav className="mt-5 grid gap-3 text-sm text-ink">
+              <Link href="/" className="transition hover:text-brand-700">
+                Home
+              </Link>
+              <Link href="/explore" className="transition hover:text-brand-700">
+                提示词广场
+              </Link>
+              <Link href="/submit" className="transition hover:text-brand-700">
+                提交作品
+              </Link>
+              <Link href="/account#recharge" className="transition hover:text-brand-700">
+                积分套餐
+              </Link>
+              <a href="#community" className="transition hover:text-brand-700">
+                交流群
+              </a>
+            </nav>
+          </section>
+
+          <section>
+            <h3 className="text-xl font-bold text-ink">Contact Us</h3>
+            <div className="mt-5 space-y-3 text-sm leading-6 text-ink">
+              <p>PromptBay AI Studio</p>
+              <p>面向创作者、电商和设计团队</p>
+              <p>WeChat: PromptBay</p>
+              <p>Email: hello@promptbay.com</p>
+            </div>
+          </section>
+
+          <section>
+            <h3 className="text-xl font-bold text-ink">Follow Us</h3>
+            <div className="mt-5 flex items-center gap-3">
+              {[
+                { label: "Facebook", icon: Facebook },
+                { label: "Twitter", icon: Twitter },
+                { label: "Instagram", icon: Instagram },
+                { label: "LinkedIn", icon: Linkedin }
+              ].map((item) => (
+                <a
+                  key={item.label}
+                  href="#"
+                  aria-label={item.label}
+                  className="grid h-10 w-10 place-items-center rounded-full border border-line text-ink transition hover:border-brand-100 hover:bg-brand-50 hover:text-brand-700"
+                >
+                  <item.icon size={17} />
+                </a>
+              ))}
+            </div>
+            <div className="mt-6 flex items-center gap-2">
+              <Sun size={17} className="text-ink" />
+              <button
+                type="button"
+                aria-label="切换主题"
+                aria-pressed={themePreviewOn}
+                onClick={() => setThemePreviewOn((current) => !current)}
+                className={`relative h-6 w-12 rounded-full shadow-inner transition ${
+                  themePreviewOn ? "bg-ink" : "bg-slate-200"
+                }`}
+              >
+                <span
+                  className={`absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                    themePreviewOn ? "translate-x-7" : "translate-x-1"
+                  }`}
+                />
+              </button>
+              <Moon size={17} className="text-ink" />
+            </div>
+          </section>
+        </div>
+
+        <div className="mt-12 flex flex-col gap-4 border-t border-line pt-8 text-sm text-slate-500 md:flex-row md:items-center md:justify-between">
+          <p>© 2026 PromptBay. All rights reserved.</p>
+          <nav className="flex flex-wrap gap-x-6 gap-y-2 text-ink">
+            <Link href="/privacy" className="transition hover:text-brand-700">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="transition hover:text-brand-700">
+              Terms of Service
+            </Link>
+            <button type="button" className="transition hover:text-brand-700">
+              Cookie Settings
+            </button>
+          </nav>
+        </div>
+      </div>
+    </footer>
   );
 }
 
