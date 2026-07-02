@@ -96,6 +96,9 @@ export function SiteHeader({ hidden = false }: { hidden?: boolean } = {}) {
               alt=""
               width={32}
               height={32}
+              onError={(event) => {
+                event.currentTarget.src = "/favicon.ico";
+              }}
               className="h-8 w-8 object-contain"
             />
           </span>

@@ -1,5 +1,4 @@
 import { prisma } from "@/lib/prisma";
-import { creditLogs, generationLogs } from "@/lib/mock-data";
 
 type CreditRecord = {
   id: string;
@@ -42,7 +41,7 @@ export async function getAccountActivity(userId?: string) {
       : await prisma.user.findUnique({ where: { email: "demo@promptbay.local" } });
 
     if (!user) {
-      return mockAccountActivity();
+      return emptyAccountActivity();
     }
 
     const [credits, generations, submissions] = await Promise.all([
@@ -110,39 +109,21 @@ export async function getAccountActivity(userId?: string) {
       }))
     };
   } catch {
-    return mockAccountActivity();
+    return emptyAccountActivity();
   }
 }
 
-function mockAccountActivity() {
+function emptyAccountActivity() {
   return {
     user: {
-      id: "demo",
-      name: "设计师 Demo",
-      email: "demo@promptbay.local",
+      id: "",
+      name: "未登录用户",
+      email: "",
       role: "USER",
-      creditBalance: 1280
+      creditBalance: 0
     },
-    credits: creditLogs.map((item, index) => ({
-      id: `mock-credit-${index}`,
-      type: item.type,
-      amount: item.amount,
-      balanceAfter: 1280,
-      note: item.note,
-      createdAt: item.time
-    })),
+    credits: [],
     submissions: [],
-    generations: generationLogs.map((item, index) => ({
-      id: `mock-generation-${index}`,
-      promptTitle: item.prompt,
-      promptSlug: "",
-      status: item.status,
-      costCredits: item.cost,
-      creatorShareCredits: Math.floor(item.cost * 0.2),
-      provider: "mock",
-      providerModel: "gpt-image-2",
-      createdAt: item.time,
-      completedAt: item.time
-    }))
+    generations: []
   };
 }

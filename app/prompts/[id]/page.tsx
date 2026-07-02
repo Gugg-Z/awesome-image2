@@ -8,8 +8,7 @@ import { CheckCircle2, Copy, Download, ImageIcon, Loader2, RotateCcw, WandSparkl
 import { toast } from "sonner";
 import { SiteHeader } from "@/components/site-header";
 import { getImageDisplayMeta } from "@/lib/image-display";
-import { prompts } from "@/lib/mock-data";
-import type { PromptItem } from "@/lib/mock-data";
+import type { PromptItem } from "@/lib/prompt-types";
 import { fetchPrompt, fetchPrompts } from "@/lib/prompt-client";
 
 type GenerationResult = {
@@ -28,8 +27,8 @@ const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve,
 
 export default function PromptDetailPage() {
   const params = useParams<{ id: string }>();
-  const [prompt, setPrompt] = useState<PromptItem | null | undefined>(() => prompts.find((item) => item.id === params.id));
-  const [relatedPrompts, setRelatedPrompts] = useState(prompts);
+  const [prompt, setPrompt] = useState<PromptItem | null | undefined>(undefined);
+  const [relatedPrompts, setRelatedPrompts] = useState<PromptItem[]>([]);
   const [generationState, setGenerationState] = useState<"idle" | "loading" | "done" | "refunded">("idle");
   const [generationResult, setGenerationResult] = useState<GenerationResult | null>(null);
   const pollingRef = useRef(0);
@@ -42,7 +41,7 @@ export default function PromptDetailPage() {
         if (!cancelled) setPrompt(data.prompt);
       })
       .catch(() => {
-        if (!cancelled) setPrompt(prompts.find((item) => item.id === params.id) ?? null);
+        if (!cancelled) setPrompt(null);
       });
 
     fetchPrompts({ limit: 8 })
@@ -50,7 +49,7 @@ export default function PromptDetailPage() {
         if (!cancelled) setRelatedPrompts(data.prompts);
       })
       .catch(() => {
-        if (!cancelled) setRelatedPrompts(prompts);
+        if (!cancelled) setRelatedPrompts([]);
       });
 
     return () => {

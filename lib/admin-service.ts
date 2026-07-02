@@ -1,6 +1,4 @@
 import { prisma } from "@/lib/prisma";
-import { getLocalDataPrompts } from "@/lib/data-prompts";
-import { generationLogs, prompts as mockPrompts, submissions as mockSubmissions } from "@/lib/mock-data";
 
 type PromptRecord = {
   id: string;
@@ -136,7 +134,7 @@ export async function getAdminDashboard() {
       settings
     };
   } catch {
-    return mockDashboard();
+    return emptyDashboard();
   }
 }
 
@@ -249,54 +247,18 @@ async function getAdminStats(today: Date) {
   };
 }
 
-function mockDashboard() {
-  const localPrompts = getLocalDataPrompts().length ? getLocalDataPrompts() : mockPrompts;
-
+function emptyDashboard() {
   return {
     stats: {
-      publishedPrompts: localPrompts.length,
-      pendingSubmissions: mockSubmissions.length,
-      todayGenerations: generationLogs.length,
-      creditVolume: 8924
+      publishedPrompts: 0,
+      pendingSubmissions: 0,
+      todayGenerations: 0,
+      creditVolume: 0
     },
-    prompts: localPrompts.slice(0, 12).map((item) => ({
-      id: item.id,
-      slug: item.id,
-      title: item.title,
-      category: item.category,
-      author: item.author,
-      costCredits: item.cost,
-      usageCount: item.uses,
-      reviewStatus: "APPROVED",
-      publishStatus: "PUBLISHED",
-      createdAt: new Date().toISOString()
-    })),
-    submissions: mockSubmissions.map((item) => ({
-      id: item.id,
-      title: item.title,
-      user: item.user,
-      status: item.status.includes("拒") ? "REJECTED" : item.status.includes("通过") ? "APPROVED" : "PENDING",
-      rewardCredits: item.reward,
-      createdAt: item.date,
-      reviewNote: ""
-    })),
-    users: [
-      { id: "demo", name: "设计师 Demo", email: "demo@promptbay.local", role: "USER", status: "ACTIVE", creditBalance: 1280 },
-      { id: "creator", name: "Mira", email: "mira@promptbay.local", role: "DEVELOPER", status: "ACTIVE", creditBalance: 4820 },
-      { id: "studio", name: "Studio Q", email: "studio@promptbay.local", role: "ADMIN", status: "ACTIVE", creditBalance: 9110 }
-    ],
-    generations: generationLogs.map((item, index) => ({
-      id: `mock-generation-${index}`,
-      promptTitle: item.prompt,
-      promptSlug: "",
-      user: "设计师 Demo",
-      status: item.status.includes("失败") ? "FAILED" : "SUCCEEDED",
-      costCredits: item.cost,
-      creatorShareCredits: Math.floor(item.cost * 0.2),
-      provider: "mock",
-      providerModel: "gpt-image-2",
-      createdAt: item.time
-    })),
+    prompts: [],
+    submissions: [],
+    users: [],
+    generations: [],
     settings: defaultSettings
   };
 }

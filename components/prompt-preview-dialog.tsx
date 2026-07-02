@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Copy, Download, Edit3, ImageIcon, Loader2, RotateCcw, WandSparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { getImageDisplayMeta } from "@/lib/image-display";
-import type { PromptItem } from "@/lib/mock-data";
+import type { PromptItem } from "@/lib/prompt-types";
 
 type GenerationResult = {
   id: string;
@@ -207,7 +207,7 @@ export function PromptPreviewDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-ink/55 p-3 backdrop-blur-sm sm:p-5" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[90] bg-ink/55 p-3 backdrop-blur-sm sm:p-5" role="dialog" aria-modal="true">
       <div className="mx-auto flex h-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0">

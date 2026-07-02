@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Copy, WandSparkles } from "lucide-react";
 import { toast } from "sonner";
 import { constrainedAspectRatio, exploreImageClass, getImageDisplayMeta } from "@/lib/image-display";
-import type { PromptItem } from "@/lib/mock-data";
+import type { PromptItem } from "@/lib/prompt-types";
 
 export function PromptCard({
   prompt,

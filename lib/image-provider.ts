@@ -1,5 +1,5 @@
 import { storage } from "@/lib/storage";
-import type { PromptItem } from "@/lib/mock-data";
+import type { PromptItem } from "@/lib/prompt-types";
 
 export type ImageGenerationProviderInput = {
   prompt: PromptItem;
@@ -8,7 +8,7 @@ export type ImageGenerationProviderInput = {
 };
 
 export type ImageGenerationProviderResult = {
-  provider: "image-api" | "openai" | "mock";
+  provider: "image-api" | "openai";
   model: string;
   requestId?: string;
   imageUrl: string;
@@ -47,18 +47,10 @@ export async function generatePromptImage(
   }
 
   if (!process.env.OPENAI_API_KEY) {
-    return mockImageGeneration(input.prompt, undefined, input);
+    throw new Error("No image generation provider configured");
   }
 
-  try {
-    return await generateWithOpenAI(input.prompt, input);
-  } catch (error) {
-    if (process.env.IMAGE_GENERATION_STRICT === "true") {
-      throw error;
-    }
-
-    return mockImageGeneration(input.prompt, error, input);
-  }
+  return await generateWithOpenAI(input.prompt, input);
 }
 
 async function generateWithImageApi(prompt: PromptItem, input: ImageGenerationProviderInput): Promise<ImageGenerationProviderResult> {
@@ -374,23 +366,6 @@ function extensionForMimeType(mimeType: string) {
   if (mimeType === "image/jpeg") return ".jpg";
   if (mimeType === "image/webp") return ".webp";
   return ".png";
-}
-
-function mockImageGeneration(prompt: PromptItem, error?: unknown, input?: ImageGenerationProviderInput): ImageGenerationProviderResult {
-  const model = process.env.OPENAI_IMAGE_MODEL ?? prompt.model ?? "mock-image";
-
-  return {
-    provider: "mock",
-    model,
-    imageUrl: prompt.image,
-    payload: {
-      model,
-      prompt: buildPromptText(prompt, input?.promptText),
-      size: input?.size ?? sizeForRatio(prompt.ratio),
-      simulated: true,
-      fallbackReason: error instanceof Error ? error.message : undefined
-    }
-  };
 }
 
 function buildPromptText(prompt: PromptItem, promptText?: string) {

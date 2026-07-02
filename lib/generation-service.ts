@@ -66,7 +66,7 @@ export async function createImageGenerationJob(input: {
     });
 
     if (!promptRecord) {
-      return generateMockResult(prompt, user.creditBalance);
+      throw new Error("Prompt record not found");
     }
 
     const generation = await prisma.imageGeneration.create({
@@ -119,7 +119,7 @@ export async function createImageGenerationJob(input: {
       throw error;
     }
 
-    return generateMockResult(prompt, 1280);
+    throw error;
   }
 }
 
@@ -350,23 +350,6 @@ function queueGenerationCompletion(input: {
   void completeImageGenerationJob(input).catch((error) => {
     console.error("Background image generation failed", error);
   });
-}
-
-function generateMockResult(prompt: Awaited<ReturnType<typeof getPromptById>>, balance: number) {
-  if (!prompt) {
-    throw new Error("Prompt not found");
-  }
-
-  return {
-    id: `mock-generation-${Date.now()}`,
-    status: "SUCCEEDED" as const,
-    costCredits: prompt.cost,
-    creatorShareCredits: Math.floor(prompt.cost * defaultCreatorShareRate),
-    balanceAfter: balance,
-    resultImageUrl: prompt.image,
-    provider: "mock",
-    providerModel: prompt.model
-  };
 }
 
 function getCreatorShareCredits(costCredits: number, authorId: string | null, userId: string) {

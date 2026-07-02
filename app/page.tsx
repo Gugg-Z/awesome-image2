@@ -24,29 +24,34 @@ import { toast } from "sonner";
 import { PromptPreviewDialog } from "@/components/prompt-preview-dialog";
 import { SiteHeader } from "@/components/site-header";
 import { getImageDisplayMeta, homepageImageClass } from "@/lib/image-display";
-import { popularTags, prompts, type PromptItem } from "@/lib/mock-data";
+import type { PromptItem } from "@/lib/prompt-types";
 import { fetchPrompts } from "@/lib/prompt-client";
 
+const homePopularTags = ["写实", "人像", "海报", "插画", "3D", "角色", "商业", "社交"];
+
 export default function HomePage() {
-  const [items, setItems] = useState<PromptItem[]>([]);
+  const [featuredPrompts, setFeaturedPrompts] = useState<PromptItem[]>([]);
+  const [latestPrompts, setLatestPrompts] = useState<PromptItem[]>([]);
   const [loadingPrompts, setLoadingPrompts] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [selectedPrompt, setSelectedPrompt] = useState<PromptItem | null>(null);
-  const featuredPrompts = useMemo(() => [...items].sort((a, b) => b.uses - a.uses).slice(0, 5), [items]);
-  const latestPrompts = useMemo(() => items.slice(0, 5), [items]);
-  const heroPrompts = useMemo(() => {
-    const source = featuredPrompts.length > 0 ? featuredPrompts : prompts;
-    return source.slice(0, 3);
-  }, [featuredPrompts]);
+  const heroPrompts = useMemo(() => featuredPrompts.slice(0, 3), [featuredPrompts]);
 
   useEffect(() => {
     let cancelled = false;
 
-    fetchPrompts({ limit: 40 })
-      .then((data) => {
-        if (!cancelled) setItems(data.prompts);
+    Promise.all([fetchPrompts({ limit: 5, sort: "hot" }), fetchPrompts({ limit: 5, sort: "latest" })])
+      .then(([hotData, latestData]) => {
+        if (cancelled) return;
+        setFeaturedPrompts(hotData.prompts);
+        setLatestPrompts(latestData.prompts);
+        setLoadError(false);
       })
       .catch(() => {
-        if (!cancelled) setItems(prompts);
+        if (cancelled) return;
+        setFeaturedPrompts([]);
+        setLatestPrompts([]);
+        setLoadError(true);
       })
       .finally(() => {
         if (!cancelled) setLoadingPrompts(false);
@@ -70,9 +75,14 @@ export default function HomePage() {
     <div className="min-h-screen bg-mist">
       <SiteHeader />
       <main>
-        <HomeHero prompts={heroPrompts} openPrompt={setSelectedPrompt} />
+        <HomeHero prompts={heroPrompts} loading={loadingPrompts} hasError={loadError} openPrompt={setSelectedPrompt} />
 
         <section className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6">
+          {loadError && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              数据库数据暂时加载失败，请稍后刷新页面。
+            </div>
+          )}
           <HomePromptSection
             title="热门精选"
             description="优先展示使用量和收藏表现更好的 Prompt，帮助新用户快速找到高确定性的案例。"
@@ -101,9 +111,13 @@ export default function HomePage() {
 
 function HomeHero({
   prompts: heroPrompts,
+  loading,
+  hasError,
   openPrompt
 }: {
   prompts: PromptItem[];
+  loading: boolean;
+  hasError: boolean;
   openPrompt: (prompt: PromptItem) => void;
 }) {
   return (
@@ -202,7 +216,7 @@ function HomeHero({
             className="hero-fade-up mt-4 flex flex-wrap gap-2"
             style={{ animationDelay: "380ms" }}
           >
-            {popularTags.slice(0, 8).map((item) => (
+            {homePopularTags.map((item) => (
               <Link
                 key={item}
                 href={`/explore?tag=${encodeURIComponent(item)}`}
@@ -240,40 +254,46 @@ function HomeHero({
           </div>
 
           <div className="grid h-full grid-cols-[1fr_0.78fr] gap-3 sm:gap-4">
-            {heroPrompts.map((prompt, index) => (
-              <button
-                key={prompt.id}
-                type="button"
-                onClick={() => openPrompt(prompt)}
-                className={`hero-image-in group relative overflow-hidden rounded-[20px] border border-line bg-white text-left shadow-soft transition duration-300 hover:-translate-y-1 hover:shadow-[0_24px_70px_rgba(15,23,42,0.16)] ${
-                  index === 0 ? "row-span-2 min-h-[420px]" : "min-h-[200px]"
-                }`}
-                style={{ animationDelay: `${300 + index * 120}ms` }}
-              >
-                <Image
-                  src={prompt.image}
-                  alt={prompt.title}
-                  fill
-                  sizes={index === 0 ? "(max-width: 1024px) 55vw, 330px" : "(max-width: 1024px) 35vw, 180px"}
-                  className="object-cover transition duration-[1200ms] ease-out group-hover:scale-[1.06]"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-ink/82 via-ink/16 to-transparent" />
-                <div className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/92 px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-sm backdrop-blur">
-                  <Sparkles size={13} />
-                  可生成同款
-                </div>
-                <div className="absolute inset-x-0 bottom-0 p-4 text-white">
-                  <p className="line-clamp-2 text-base font-semibold leading-6">{prompt.title}</p>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {prompt.tags.slice(0, index === 0 ? 3 : 2).map((tag) => (
-                      <span key={tag} className="rounded-full bg-white/18 px-2 py-1 text-xs font-medium backdrop-blur">
-                        {tag}
-                      </span>
-                    ))}
+            {loading ? (
+              Array.from({ length: 3 }).map((_, index) => <HomeHeroSkeletonCard key={index} index={index} />)
+            ) : heroPrompts.length > 0 ? (
+              heroPrompts.map((prompt, index) => (
+                <button
+                  key={prompt.id}
+                  type="button"
+                  onClick={() => openPrompt(prompt)}
+                  className={`hero-image-in group relative overflow-hidden rounded-[20px] border border-line bg-white text-left shadow-soft transition duration-300 hover:-translate-y-1 hover:shadow-[0_24px_70px_rgba(15,23,42,0.16)] ${
+                    index === 0 ? "row-span-2 min-h-[420px]" : "min-h-[200px]"
+                  }`}
+                  style={{ animationDelay: `${300 + index * 120}ms` }}
+                >
+                  <Image
+                    src={prompt.image}
+                    alt={prompt.title}
+                    fill
+                    sizes={index === 0 ? "(max-width: 1024px) 55vw, 330px" : "(max-width: 1024px) 35vw, 180px"}
+                    className="object-cover transition duration-[1200ms] ease-out group-hover:scale-[1.06]"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-ink/82 via-ink/16 to-transparent" />
+                  <div className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-white/92 px-2.5 py-1 text-xs font-semibold text-brand-700 shadow-sm backdrop-blur">
+                    <Sparkles size={13} />
+                    可生成同款
                   </div>
-                </div>
-              </button>
-            ))}
+                  <div className="absolute inset-x-0 bottom-0 p-4 text-white">
+                    <p className="line-clamp-2 text-base font-semibold leading-6">{prompt.title}</p>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {prompt.tags.slice(0, index === 0 ? 3 : 2).map((tag) => (
+                        <span key={tag} className="rounded-full bg-white/18 px-2 py-1 text-xs font-medium backdrop-blur">
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </button>
+              ))
+            ) : (
+              <HomeHeroEmptyState hasError={hasError} />
+            )}
           </div>
 
           <div
@@ -303,6 +323,43 @@ function HomeHero({
         </div>
       </div>
     </section>
+  );
+}
+
+function HomeHeroSkeletonCard({ index }: { index: number }) {
+  return (
+    <div
+      className={`hero-image-in relative overflow-hidden rounded-[20px] border border-line bg-white shadow-soft ${
+        index === 0 ? "row-span-2 min-h-[420px]" : "min-h-[200px]"
+      }`}
+      style={{ animationDelay: `${260 + index * 100}ms` }}
+    >
+      <div className="absolute inset-0 animate-pulse bg-slate-100" />
+      <div className="absolute left-3 top-3 h-7 w-24 animate-pulse rounded-full bg-white/80" />
+      <div className="absolute inset-x-0 bottom-0 space-y-3 p-4">
+        <div className="h-4 w-3/4 animate-pulse rounded bg-white/80" />
+        <div className="flex gap-2">
+          <div className="h-6 w-16 animate-pulse rounded-full bg-white/65" />
+          <div className="h-6 w-14 animate-pulse rounded-full bg-white/65" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HomeHeroEmptyState({ hasError }: { hasError: boolean }) {
+  return (
+    <div className="col-span-2 grid min-h-[420px] place-items-center rounded-[20px] border border-dashed border-line bg-white/75 p-8 text-center shadow-soft backdrop-blur">
+      <div>
+        <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-brand-50 text-brand-700">
+          <ImageIcon size={22} />
+        </div>
+        <p className="mt-4 text-base font-semibold text-ink">{hasError ? "数据库加载失败" : "暂无可展示 Prompt"}</p>
+        <p className="mt-2 text-sm leading-6 text-slate-500">
+          {hasError ? "请检查服务器数据库连接，恢复后首页会自动展示真实数据。" : "数据库发布内容后，这里会展示热门生成案例。"}
+        </p>
+      </div>
+    </div>
   );
 }
 

@@ -8,7 +8,7 @@ import { Masonry } from "masonic";
 import { SiteHeader } from "@/components/site-header";
 import { PromptCard } from "@/components/prompt-card";
 import { PromptPreviewDialog } from "@/components/prompt-preview-dialog";
-import { categories, prompts, type PromptItem } from "@/lib/mock-data";
+import type { PromptItem } from "@/lib/prompt-types";
 import { fetchPrompts } from "@/lib/prompt-client";
 
 const EXPLORE_PAGE_SIZE = 24;
@@ -75,8 +75,7 @@ export function ExploreContent() {
       } catch {
         if (requestIdRef.current !== requestId) return;
 
-        setItems((current) => (mode === "reset" ? prompts.slice(0, EXPLORE_PAGE_SIZE) : current));
-        setAvailableCategories(categories);
+        setItems((current) => (mode === "reset" ? [] : current));
         setNextCursor(null);
         setHasMore(false);
       } finally {

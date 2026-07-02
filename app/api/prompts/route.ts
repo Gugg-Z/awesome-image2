@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getLocalDataCategories } from "@/lib/data-prompts";
-import { listPromptsPage } from "@/lib/prompt-service";
+import { listPromptCategories, listPromptsPage } from "@/lib/prompt-service";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -17,6 +16,6 @@ export async function GET(request: Request) {
     prompts: page.prompts,
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
-    categories: getLocalDataCategories()
+    categories: await listPromptCategories()
   });
 }

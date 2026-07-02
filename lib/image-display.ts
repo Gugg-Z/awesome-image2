@@ -1,4 +1,4 @@
-import type { PromptItem } from "@/lib/mock-data";
+import type { PromptItem } from "@/lib/prompt-types";
 
 export type DisplayMode = "cover" | "contain" | "long" | "grid" | "poster";
 
