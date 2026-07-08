@@ -1,14 +1,23 @@
 import { storage } from "@/lib/storage";
-import type { PromptItem } from "@/lib/prompt-types";
+import type { PromptItem } from "@/lib/mock-data";
+import {
+  type GenerationChannel,
+  type GenerationProviderName,
+  generationProviderMeta,
+  getEnabledGenerationChannels,
+  providerFromModel
+} from "@/lib/generation-channels";
 
 export type ImageGenerationProviderInput = {
   prompt: PromptItem;
   promptText?: string;
   size?: string;
+  provider?: GenerationProviderName;
+  channelId?: string;
 };
 
 export type ImageGenerationProviderResult = {
-  provider: "image-api" | "openai";
+  provider: "image2" | "banana" | "openai";
   model: string;
   requestId?: string;
   imageUrl: string;
@@ -22,6 +31,7 @@ export type ImageGenerationProviderResult = {
   };
   payload: Record<string, unknown>;
   timing?: Record<string, unknown>;
+  channelMessages?: string[];
 };
 
 type OpenAIImageResponse = {
@@ -39,26 +49,83 @@ type ParsedImageApiResult = {
   mimeType?: string;
 };
 
+type GeminiInlineImageResult = {
+  requestId?: string;
+  b64Json?: string;
+  mimeType?: string;
+  text?: string;
+};
+
 export async function generatePromptImage(
   input: ImageGenerationProviderInput
 ): Promise<ImageGenerationProviderResult> {
-  if (process.env.IMAGE_BASE_URL && process.env.IMAGE_API_KEY) {
-    return await generateWithImageApi(input.prompt, input);
+  const requestedProvider = input.provider ?? providerFromModel(input.prompt.model);
+  const channels = await getEnabledGenerationChannels(requestedProvider);
+
+  if (channels.length) {
+    return await generateWithImageApiChannels(input, requestedProvider, orderChannels(channels, input.channelId));
   }
 
-  if (!process.env.OPENAI_API_KEY) {
-    throw new Error("No image generation provider configured");
+  if (requestedProvider === "image2" && process.env.OPENAI_API_KEY) {
+    return await generateWithOpenAI(input.prompt, input);
   }
 
-  return await generateWithOpenAI(input.prompt, input);
+  throw new Error(`${generationProviderMeta[requestedProvider].label}通道暂不可用，请稍后重试。`);
 }
 
-async function generateWithImageApi(prompt: PromptItem, input: ImageGenerationProviderInput): Promise<ImageGenerationProviderResult> {
-  const model = process.env.OPENAI_IMAGE_MODEL ?? prompt.model ?? "image-api";
-  const endpoint = imageApiEndpoint(process.env.IMAGE_BASE_URL!);
+async function generateWithImageApiChannels(
+  input: ImageGenerationProviderInput,
+  provider: GenerationProviderName,
+  channels: GenerationChannel[]
+): Promise<ImageGenerationProviderResult> {
+  const channelMessages: string[] = [];
+
+  for (let index = 0; index < channels.length; index += 1) {
+    const channel = channels[index];
+
+    try {
+      const result = await generateWithImageApi(input.prompt, input, provider, channel);
+      return {
+        ...result,
+        channelMessages
+      };
+    } catch (error) {
+      console.warn("Image generation channel failed", {
+        provider,
+        channelId: channel.id,
+        channelLabel: channel.label,
+        error: error instanceof Error ? error.message : error
+      });
+
+      const nextChannel = channels[index + 1];
+      if (nextChannel) {
+        channelMessages.push(`${channel.label || `通道 ${index + 1}`}繁忙，已自动切换到${nextChannel.label || `通道 ${index + 2}`}继续生成。`);
+      }
+    }
+  }
+
+  throw new Error(`${generationProviderMeta[provider].label}通道繁忙，请稍后重试。`);
+}
+
+async function generateWithImageApi(
+  prompt: PromptItem,
+  input: ImageGenerationProviderInput,
+  provider: GenerationProviderName,
+  channel: GenerationChannel
+): Promise<ImageGenerationProviderResult> {
+  const model = channel.model ?? process.env.OPENAI_IMAGE_MODEL ?? prompt.model ?? generationProviderMeta[provider].defaultModel;
+
+  if (provider === "banana" && isGeminiImageModel(model)) {
+    return await generateWithGeminiImageApi(prompt, input, provider, channel, model);
+  }
+
+  const endpoint = imageApiEndpoint(channel.baseUrl);
   const requestStartedAt = new Date();
   const startedMs = Date.now();
   const payload = {
+    provider,
+    channelId: channel.id,
+    channelLabel: channel.label,
     model,
     prompt: buildPromptText(prompt, input.promptText),
     negativePrompt: prompt.negativePrompt || undefined,
@@ -72,7 +139,7 @@ async function generateWithImageApi(prompt: PromptItem, input: ImageGenerationPr
   const response = await fetch(endpoint, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${process.env.IMAGE_API_KEY}`,
+      Authorization: `Bearer ${channel.apiKey}`,
       "Content-Type": "application/json"
     },
     body: JSON.stringify(payload),
@@ -97,6 +164,9 @@ async function generateWithImageApi(prompt: PromptItem, input: ImageGenerationPr
   const parsedMs = Date.now();
   const timing = {
     endpoint,
+    provider,
+    channelId: channel.id,
+    channelLabel: channel.label,
     requestStartedAt: requestStartedAt.toISOString(),
     responseReceivedAt: new Date(responseMs).toISOString(),
     bodyReadAt: new Date(bodyReadMs).toISOString(),
@@ -124,7 +194,7 @@ async function generateWithImageApi(prompt: PromptItem, input: ImageGenerationPr
     });
 
     return {
-      provider: "image-api",
+      provider,
       model,
       requestId: parsed.requestId,
       imageUrl: asset.publicUrl,
@@ -142,7 +212,7 @@ async function generateWithImageApi(prompt: PromptItem, input: ImageGenerationPr
 
     if (remoteAsset) {
       return {
-        provider: "image-api",
+        provider,
         model,
         requestId: parsed.requestId,
         imageUrl: remoteAsset.publicUrl,
@@ -153,7 +223,7 @@ async function generateWithImageApi(prompt: PromptItem, input: ImageGenerationPr
     }
 
     return {
-      provider: "image-api",
+      provider,
       model,
       requestId: parsed.requestId,
       imageUrl: parsed.imageUrl,
@@ -163,6 +233,107 @@ async function generateWithImageApi(prompt: PromptItem, input: ImageGenerationPr
   }
 
   throw new Error("Image API generation returned no image");
+}
+
+async function generateWithGeminiImageApi(
+  prompt: PromptItem,
+  input: ImageGenerationProviderInput,
+  provider: GenerationProviderName,
+  channel: GenerationChannel,
+  model: string
+): Promise<ImageGenerationProviderResult> {
+  const endpoint = geminiApiEndpoint(channel.baseUrl, model);
+  const requestStartedAt = new Date();
+  const startedMs = Date.now();
+  const promptText = buildPromptText(prompt, input.promptText);
+  const body = {
+    contents: [
+      {
+        role: "user",
+        parts: [{ text: promptText }]
+      }
+    ],
+    generationConfig: buildGeminiGenerationConfig(prompt.ratio, input.size, model)
+  };
+  const payload = {
+    provider,
+    channelId: channel.id,
+    channelLabel: channel.label,
+    model,
+    prompt: promptText,
+    negativePrompt: prompt.negativePrompt || undefined,
+    ratio: prompt.ratio,
+    size: input.size ?? sizeForRatio(prompt.ratio),
+    apiStyle: "gemini-generateContent",
+    generationConfig: body.generationConfig
+  };
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "x-goog-api-key": channel.apiKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(imageRequestTimeoutMs())
+  });
+
+  const responseMs = Date.now();
+  const responseText = await response.text();
+  const bodyReadMs = Date.now();
+
+  if (!response.ok) {
+    throw new Error(`Gemini image generation failed: ${response.status} ${responseText}`);
+  }
+
+  const data = parseJsonResponse(responseText);
+  const parsed = parseGeminiImageResult(data);
+  const parsedMs = Date.now();
+  const timing = {
+    endpoint,
+    provider,
+    channelId: channel.id,
+    channelLabel: channel.label,
+    requestStartedAt: requestStartedAt.toISOString(),
+    responseReceivedAt: new Date(responseMs).toISOString(),
+    bodyReadAt: new Date(bodyReadMs).toISOString(),
+    parsedAt: new Date(parsedMs).toISOString(),
+    fetchMs: responseMs - startedMs,
+    bodyReadMs: bodyReadMs - responseMs,
+    parseMs: parsedMs - bodyReadMs,
+    totalProviderMs: parsedMs - startedMs,
+    responseStatus: response.status,
+    responseBytes: responseText.length
+  };
+
+  console.info("Gemini image API timing", timing);
+
+  if (!parsed.b64Json) {
+    throw new Error(`Gemini image generation returned no image${parsed.text ? `: ${parsed.text.slice(0, 240)}` : ""}`);
+  }
+
+  const assetStartedMs = Date.now();
+  const mimeType = parsed.mimeType ?? "image/png";
+  const buffer = Buffer.from(parsed.b64Json, "base64");
+  const asset = await storage.put({
+    buffer,
+    mimeType,
+    extension: extensionForMimeType(mimeType),
+    folder: "generated"
+  });
+
+  return {
+    provider,
+    model,
+    requestId: parsed.requestId,
+    imageUrl: asset.publicUrl,
+    asset,
+    payload,
+    timing: {
+      ...timing,
+      assetStoreMs: Date.now() - assetStartedMs
+    }
+  };
 }
 
 async function storeRemoteImage(imageUrl: string) {
@@ -275,9 +446,33 @@ function imageApiEndpoint(baseUrl: string) {
   return normalized;
 }
 
+function geminiApiEndpoint(baseUrl: string, model: string) {
+  const normalized = baseUrl.trim().replace(/\/+$/, "");
+
+  if (!normalized) {
+    throw new Error("GEMINI_BASE_URL is empty");
+  }
+
+  if (/:generateContent$/i.test(normalized)) return normalized;
+  if (/\/models$/i.test(normalized)) return `${normalized}/${encodeURIComponent(model)}:generateContent`;
+  if (/\/v1beta$/i.test(normalized)) return `${normalized}/models/${encodeURIComponent(model)}:generateContent`;
+
+  return `${normalized}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+}
+
 function imageRequestTimeoutMs() {
   const value = Number(process.env.IMAGE_REQUEST_TIMEOUT_MS);
   return Number.isFinite(value) && value > 0 ? value : 300_000;
+}
+
+function orderChannels(channels: GenerationChannel[], channelId?: string) {
+  if (!channelId) return channels;
+
+  return [...channels].sort((a, b) => {
+    if (a.id === channelId) return -1;
+    if (b.id === channelId) return 1;
+    return a.sortOrder - b.sortOrder;
+  });
 }
 
 function parseJsonResponse(responseText: string): unknown {
@@ -341,6 +536,118 @@ function parseImageApiResult(data: unknown): ParsedImageApiResult {
   }
 
   return {};
+}
+
+function parseGeminiImageResult(data: unknown): GeminiInlineImageResult {
+  if (!isRecord(data)) return {};
+
+  const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+  const firstCandidate = candidates.find(isRecord);
+  const candidateId = stringValue(firstCandidate?.citationMetadata) ?? stringValue(data.responseId) ?? stringValue(data.id);
+  const content = isRecord(firstCandidate?.content) ? firstCandidate.content : undefined;
+  const parts = Array.isArray(content?.parts) ? content.parts : [];
+  const text = parts
+    .filter(isRecord)
+    .map((part) => stringValue(part.text))
+    .filter((value): value is string => Boolean(value))
+    .join("\n");
+
+  for (const part of parts.filter(isRecord)) {
+    const inline = isRecord(part.inlineData) ? part.inlineData : isRecord(part.inline_data) ? part.inline_data : undefined;
+    const dataValue = stringValue(inline?.data);
+
+    if (dataValue) {
+      return {
+        requestId: candidateId,
+        b64Json: dataValue,
+        mimeType: stringValue(inline?.mimeType) ?? stringValue(inline?.mime_type),
+        text
+      };
+    }
+  }
+
+  return { requestId: candidateId, text };
+}
+
+function buildGeminiGenerationConfig(ratio: string, size: string | undefined, model: string) {
+  const image: { aspectRatio: string; imageSize?: string } = {
+    aspectRatio: aspectRatioForGemini(ratio, size)
+  };
+
+  const imageSize = geminiImageSize(size);
+  if (imageSize && !model.toLowerCase().includes("2.5-flash-image")) {
+    image.imageSize = imageSize;
+  }
+
+  return {
+    responseModalities: ["IMAGE"],
+    responseFormat: { image }
+  };
+}
+
+function aspectRatioForGemini(ratio: string, size?: string) {
+  const supported = new Set(["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]);
+
+  if (supported.has(ratio)) return ratio;
+
+  const parsedSize = parseSize(size);
+  if (parsedSize) {
+    const divisor = gcd(parsedSize.width, parsedSize.height);
+    const exact = `${parsedSize.width / divisor}:${parsedSize.height / divisor}`;
+    if (supported.has(exact)) return exact;
+
+    let best = "1:1";
+    let bestDistance = Number.POSITIVE_INFINITY;
+    const actual = parsedSize.width / parsedSize.height;
+    for (const item of supported) {
+      const [w, h] = item.split(":").map(Number);
+      const distance = Math.abs(actual - w / h);
+      if (distance < bestDistance) {
+        best = item;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  return "1:1";
+}
+
+function parseSize(size?: string) {
+  const match = size?.match(/(\d+)\s*x\s*(\d+)/i);
+  if (!match) return null;
+
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+
+  return { width, height };
+}
+
+function geminiImageSize(size?: string) {
+  const parsed = parseSize(size);
+  if (!parsed) return undefined;
+
+  const longest = Math.max(parsed.width, parsed.height);
+  if (longest >= 3840) return "4K";
+  if (longest >= 2048) return "2K";
+  if (longest >= 1024) return "1K";
+  return undefined;
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y) {
+    const next = x % y;
+    x = y;
+    y = next;
+  }
+  return x || 1;
+}
+
+function isGeminiImageModel(model: string) {
+  return model.toLowerCase().startsWith("gemini-");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

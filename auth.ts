@@ -21,7 +21,7 @@ export const authOptions: NextAuthOptions = {
       name: "Demo Login",
       credentials: {
         role: { label: "Role", type: "text" },
-        email: { label: "Email", type: "email" },
+        email: { label: "Account", type: "text" },
         password: { label: "Password", type: "password" }
       },
       async authorize(credentials) {

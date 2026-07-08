@@ -28,7 +28,7 @@ export const reviewSubmissionSchema = z.object({
 
 export function parseTags(input: FormDataEntryValue | null) {
   return String(input ?? "")
-    .split(/[,，]/)
+    .split(/[,，、\s]+/)
     .map((item) => item.trim())
     .filter(Boolean);
 }

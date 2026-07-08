@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSignedInUser } from "@/lib/authz";
 import { createImageGenerationJob, InsufficientCreditsError, MissingUserError } from "@/lib/generation-service";
+import { normalizeGenerationProvider } from "@/lib/generation-channels";
 
 export const maxDuration = 300;
 
@@ -19,7 +20,9 @@ export async function POST(
       promptId: id,
       userId: auth.context.userId,
       promptText: typeof body.prompt === "string" ? body.prompt : undefined,
-      size: typeof body.size === "string" ? body.size : undefined
+      size: typeof body.size === "string" ? body.size : undefined,
+      provider: normalizeGenerationProvider(typeof body.provider === "string" ? body.provider : undefined),
+      channelId: typeof body.channelId === "string" ? body.channelId : undefined
     });
 
     return NextResponse.json({ generation });
@@ -39,9 +42,6 @@ export async function POST(
       );
     }
 
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Generation failed" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "生图通道繁忙，请稍后重试。" }, { status: 500 });
   }
 }

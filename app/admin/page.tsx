@@ -1,410 +1,468 @@
 "use client";
 
+import Image from "next/image";
+import Link from "next/link";
+import type { FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { Check, Coins, Loader2, Search, Settings2, ShieldCheck, X } from "lucide-react";
+import { ExternalLink, Eye, EyeOff, Loader2, Pin, Search, Sparkles, Star, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { AdminShell } from "@/components/admin-shell";
 
-type AdminDashboard = {
-  stats: {
-    publishedPrompts: number;
-    pendingSubmissions: number;
-    todayGenerations: number;
-    creditVolume: number;
+type PromptView = "all" | "hero" | "featured" | "published" | "draft" | "archived";
+type PromptSort = "latest" | "uses" | "favorites";
+
+type AdminPrompt = {
+  id: string;
+  slug: string;
+  title: string;
+  category: string;
+  author: string;
+  image: string;
+  costCredits: number;
+  usageCount: number;
+  likeCount: number;
+  reviewStatus: string;
+  publishStatus: string;
+  isHeroPinned: boolean;
+  isFeatured: boolean;
+};
+
+type PromptResponse = {
+  prompts: AdminPrompt[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
   };
-  prompts: Array<{
-    id: string;
-    slug: string;
-    title: string;
-    category: string;
-    author: string;
-    costCredits: number;
-    usageCount: number;
-    reviewStatus: string;
-    publishStatus: string;
-  }>;
-  submissions: Array<{
-    id: string;
-    title: string;
-    user: string;
-    status: string;
-    rewardCredits: number;
-    createdAt: string | Date;
-    reviewNote?: string | null;
-  }>;
-  users: Array<{
-    id: string;
-    name?: string | null;
-    email: string;
-    role: string;
-    status: string;
-    creditBalance: number;
-  }>;
-  generations: Array<{
-    id: string;
-    promptTitle: string;
-    promptSlug: string;
-    user: string;
-    status: string;
-    costCredits: number;
-    creatorShareCredits: number;
-    providerModel: string;
-    createdAt: string | Date;
-  }>;
-  settings: Array<{
-    key: string;
-    label: string;
-    value: string;
-    valueType: string;
-    group: string;
-  }>;
-};
-
-const emptyDashboard: AdminDashboard = {
   stats: {
-    publishedPrompts: 0,
-    pendingSubmissions: 0,
-    todayGenerations: 0,
-    creditVolume: 0
-  },
-  prompts: [],
-  submissions: [],
-  users: [],
-  generations: [],
-  settings: []
+    published: number;
+    draft: number;
+    archived: number;
+    heroPinned: number;
+    featured: number;
+  };
 };
 
-export default function AdminPage() {
-  const [dashboard, setDashboard] = useState<AdminDashboard>(emptyDashboard);
+const pageSize = 24;
+
+const emptyResponse: PromptResponse = {
+  prompts: [],
+  pagination: { page: 1, pageSize, total: 0, totalPages: 1 },
+  stats: { published: 0, draft: 0, archived: 0, heroPinned: 0, featured: 0 }
+};
+
+const views: Array<{ id: PromptView; label: string; getCount: (stats: PromptResponse["stats"]) => number }> = [
+  { id: "all", label: "全部模板", getCount: (stats) => stats.published + stats.draft + stats.archived },
+  { id: "hero", label: "首页右侧置顶", getCount: (stats) => stats.heroPinned },
+  { id: "featured", label: "热门精选", getCount: (stats) => stats.featured },
+  { id: "published", label: "已上架", getCount: (stats) => stats.published },
+  { id: "draft", label: "待上架", getCount: (stats) => stats.draft },
+  { id: "archived", label: "已下架", getCount: (stats) => stats.archived }
+];
+
+const sortOptions: Array<{ id: PromptSort; label: string; description: string }> = [
+  { id: "latest", label: "上传时间", description: "最新上传在前" },
+  { id: "uses", label: "使用次数", description: "生成最多在前" },
+  { id: "favorites", label: "收藏数", description: "收藏最多在前" }
+];
+
+export default function AdminPromptPage() {
+  const [data, setData] = useState<PromptResponse>(emptyResponse);
   const [query, setQuery] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [view, setView] = useState<PromptView>("all");
+  const [sort, setSort] = useState<PromptSort>("latest");
+  const [page, setPage] = useState(1);
+  const [jumpPage, setJumpPage] = useState("1");
   const [loading, setLoading] = useState(true);
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [settingValues, setSettingValues] = useState<Record<string, string>>({});
-  const [creditAmount, setCreditAmount] = useState<Record<string, string>>({});
+  const [hasLoadedData, setHasLoadedData] = useState(false);
+  const [busyPromptId, setBusyPromptId] = useState<string | null>(null);
 
   useEffect(() => {
-    loadDashboard();
-  }, []);
+    loadPrompts();
+  }, [page, submittedQuery, view, sort]);
 
-  const filteredPrompts = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
-    if (!keyword) return dashboard.prompts;
-    return dashboard.prompts.filter((item) => item.title.toLowerCase().includes(keyword));
-  }, [dashboard.prompts, query]);
+  useEffect(() => {
+    setJumpPage(String(data.pagination.page));
+  }, [data.pagination.page]);
 
-  const pendingSubmissions = dashboard.submissions.filter((item) => item.status === "PENDING");
+  const pageNumbers = useMemo(() => paginationWindow(data.pagination.page, data.pagination.totalPages), [data.pagination.page, data.pagination.totalPages]);
 
-  async function loadDashboard() {
+  async function loadPrompts() {
     setLoading(true);
     try {
-      const response = await fetch("/api/admin/dashboard");
-      const data = await response.json();
-      setDashboard(data);
-      setSettingValues(Object.fromEntries(data.settings.map((item: AdminDashboard["settings"][number]) => [item.key, item.value])));
+      const params = new URLSearchParams({
+        page: String(page),
+        pageSize: String(pageSize),
+        view,
+        sort
+      });
+      if (submittedQuery) params.set("q", submittedQuery);
+
+      const response = await fetch(`/api/admin/prompts?${params.toString()}`);
+      if (!response.ok) throw new Error("模板加载失败");
+      setData(await response.json());
+      setHasLoadedData(true);
     } catch {
-      toast.error("后台数据加载失败");
+      toast.error("模板加载失败");
     } finally {
       setLoading(false);
     }
   }
 
-  async function reviewSubmission(id: string, status: "APPROVED" | "REJECTED") {
-    setDashboard((current) => ({
-      ...current,
-      submissions: current.submissions.map((item) => (item.id === id ? { ...item, status } : item))
-    }));
-
+  async function updatePrompt(
+    promptId: string,
+    payload: { publishStatus?: "DRAFT" | "PUBLISHED" | "ARCHIVED"; heroPinned?: boolean; featured?: boolean },
+    successMessage: string
+  ) {
+    setBusyPromptId(promptId);
     try {
-      const response = await fetch(`/api/admin/submissions/${encodeURIComponent(id)}/review`, {
-        method: "POST",
+      const response = await fetch(`/api/admin/prompts/${encodeURIComponent(promptId)}`, {
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status })
+        body: JSON.stringify(payload)
       });
 
-      if (!response.ok) throw new Error("审核请求失败");
-      toast.success(status === "APPROVED" ? "审核通过，已发放投稿奖励" : "已拒绝投稿");
-      loadDashboard();
+      if (!response.ok) throw new Error("更新失败");
+      toast.success(successMessage);
+      await loadPrompts();
     } catch {
-      toast.error("审核失败，已恢复本地状态");
-      loadDashboard();
-    }
-  }
-
-  async function adjustCredits(userId: string) {
-    const amount = Number(creditAmount[userId] ?? 0);
-    if (!Number.isInteger(amount) || amount === 0) {
-      toast.error("请输入非 0 整数积分");
-      return;
-    }
-
-    try {
-      const response = await fetch(`/api/admin/users/${encodeURIComponent(userId)}/credits`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount, note: "后台手动调整积分" })
-      });
-
-      if (!response.ok) throw new Error("积分调整失败");
-      const data = await response.json();
-
-      setDashboard((current) => ({
-        ...current,
-        users: current.users.map((item) =>
-          item.id === userId ? { ...item, creditBalance: data.user.creditBalance } : item
-        )
-      }));
-      setCreditAmount((current) => ({ ...current, [userId]: "" }));
-      toast.success("积分已调整");
-    } catch {
-      toast.error("积分调整失败");
-    }
-  }
-
-  async function saveSettings() {
-    setSavingSettings(true);
-    try {
-      const response = await fetch("/api/admin/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          settings: dashboard.settings.map((item) => ({
-            key: item.key,
-            value: settingValues[item.key] ?? item.value
-          }))
-        })
-      });
-
-      if (!response.ok) throw new Error("保存失败");
-      const data = await response.json();
-      setDashboard((current) => ({ ...current, settings: data.settings }));
-      toast.success("系统配置已保存");
-    } catch {
-      toast.error("系统配置保存失败");
+      toast.error("模板状态更新失败");
     } finally {
-      setSavingSettings(false);
+      setBusyPromptId(null);
     }
+  }
+
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPage(1);
+    setSubmittedQuery(query.trim());
+  }
+
+  function switchView(nextView: PromptView) {
+    setView(nextView);
+    setPage(1);
+  }
+
+  function switchSort(nextSort: PromptSort) {
+    setSort(nextSort);
+    setPage(1);
+  }
+
+  function jump(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const nextPage = Math.min(data.pagination.totalPages, Math.max(1, Number(jumpPage) || 1));
+    setPage(nextPage);
   }
 
   return (
     <AdminShell>
-      <div className="space-y-6 p-4 sm:p-6">
-        <section className="grid gap-4 md:grid-cols-4">
+      <div className="mx-auto max-w-[1760px] space-y-6 p-5 sm:p-8">
+        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
           {[
-            ["已上架 Prompt", dashboard.stats.publishedPrompts.toLocaleString()],
-            ["待审核投稿", dashboard.stats.pendingSubmissions.toLocaleString()],
-            ["今日生成", dashboard.stats.todayGenerations.toLocaleString()],
-            ["积分流水", dashboard.stats.creditVolume.toLocaleString()]
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-xl border border-line bg-white p-4 shadow-sm">
-              <p className="text-sm text-slate-500">{label}</p>
-              <p className="mt-2 text-2xl font-semibold text-ink">{loading ? "..." : value}</p>
+            ["已上架", data.stats.published, "前台可见"],
+            ["待上架", data.stats.draft, "草稿模板"],
+            ["已下架", data.stats.archived, "前台隐藏"],
+            ["首页右侧", data.stats.heroPinned, "最多 6 张"],
+            ["热门精选", data.stats.featured, "最多 6 张"]
+          ].map(([label, value, hint]) => (
+            <div key={label} className="rounded-[22px] border border-line bg-white p-5 shadow-soft">
+              <p className="text-sm font-medium text-slate-500">{label}</p>
+              <p className="mt-3 text-3xl font-black text-ink">{hasLoadedData ? Number(value).toLocaleString("zh-CN") : "..."}</p>
+              <p className="mt-2 text-xs text-slate-400">{hint}</p>
             </div>
           ))}
         </section>
 
-        <section className="rounded-xl border border-line bg-white p-4 shadow-sm">
-          <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <section className="rounded-[28px] border border-line bg-white p-5 shadow-soft sm:p-6">
+          <div className="mb-6 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
             <div>
-              <h2 className="font-semibold text-ink">Prompt 管理</h2>
-              <p className="mt-1 text-sm text-slate-500">查看开发者上传与审核通过的 Prompt，后续可扩展上下架与编辑。</p>
+              <p className="mb-2 inline-flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-700">
+                <Sparkles size={14} />
+                模板管理
+              </p>
+              <h2 className="text-2xl font-black text-ink">Prompt 模板 Grid View</h2>
+              <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
+                支持按上传时间、使用次数和收藏数排序。可筛选查看首页右侧置顶和热门精选，方便管理运营位。
+              </p>
             </div>
-            <div className="flex gap-2">
-              <div className="flex h-10 items-center gap-2 rounded-lg border border-line px-3">
-                <Search size={16} className="text-slate-400" />
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <label className="flex h-12 items-center gap-2 rounded-full border border-line bg-mist px-4">
+                <span className="shrink-0 text-xs font-bold text-slate-500">排序</span>
+                <select
+                  value={sort}
+                  onChange={(event) => switchSort(event.target.value as PromptSort)}
+                  className="min-w-28 bg-transparent text-sm font-bold text-slate-700 outline-none"
+                  title="模板排序"
+                >
+                  {sortOptions.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <form onSubmit={submitSearch} className="flex h-12 min-w-0 items-center gap-2 rounded-full border border-line bg-mist px-4 sm:w-80">
+                <Search size={17} className="text-slate-400" />
                 <input
-                  className="w-40 outline-none"
-                  placeholder="搜索标题"
+                  className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+                  placeholder="搜索标题、分类、作者"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
-              </div>
-              <button className="rounded-lg bg-brand-500 px-3 text-sm font-semibold text-white hover:bg-brand-600">批量上传</button>
-            </div>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="border-b border-line text-slate-500">
-                <tr>
-                  <th className="py-3 font-medium">标题</th>
-                  <th className="py-3 font-medium">分类</th>
-                  <th className="py-3 font-medium">作者</th>
-                  <th className="py-3 font-medium">消耗</th>
-                  <th className="py-3 font-medium">使用</th>
-                  <th className="py-3 font-medium">状态</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {filteredPrompts.slice(0, 12).map((item) => (
-                  <tr key={item.id}>
-                    <td className="py-3 font-medium text-ink">{item.title}</td>
-                    <td className="py-3 text-slate-600">{item.category}</td>
-                    <td className="py-3 text-slate-600">{item.author}</td>
-                    <td className="py-3 text-slate-600">{item.costCredits} 积分</td>
-                    <td className="py-3 text-slate-600">{item.usageCount}</td>
-                    <td className="py-3">
-                      <span className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700">
-                        {publishLabel(item.publishStatus)}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-          <div className="rounded-xl border border-line bg-white p-4 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
-              <ShieldCheck size={18} className="text-brand-600" />
-              <h2 className="font-semibold text-ink">投稿审核</h2>
-            </div>
-            <div className="space-y-3">
-              {(pendingSubmissions.length ? pendingSubmissions : dashboard.submissions.slice(0, 4)).map((item) => (
-                <div key={item.id} className="rounded-lg border border-line p-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="font-medium text-ink">{item.title}</p>
-                      <p className="mt-1 text-sm text-slate-500">
-                        {item.user} · {formatTime(item.createdAt)} · 通过奖励 {item.rewardCredits} 积分
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded-full bg-mist px-2.5 py-1 text-xs font-medium text-slate-600">
-                      {reviewLabel(item.status)}
-                    </span>
-                  </div>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => reviewSubmission(item.id, "APPROVED")}
-                      disabled={item.status !== "PENDING"}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-sm font-medium text-white hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Check size={16} />
-                      通过
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => reviewSubmission(item.id, "REJECTED")}
-                      disabled={item.status !== "PENDING"}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm font-medium text-slate-600 hover:bg-mist disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <X size={16} />
-                      拒绝
-                    </button>
-                  </div>
-                </div>
-              ))}
+              </form>
+              <button className="inline-flex h-12 items-center justify-center gap-2 rounded-full premium-gradient px-5 text-sm font-bold text-white shadow-premium">
+                <Upload size={17} />
+                批量上传
+              </button>
             </div>
           </div>
 
-          <div className="space-y-6">
-            <div className="rounded-xl border border-line bg-white p-4 shadow-sm">
-              <div className="mb-4 flex items-center gap-2">
-                <Coins size={18} className="text-brand-600" />
-                <h2 className="font-semibold text-ink">用户积分管理</h2>
-              </div>
-              {dashboard.users.slice(0, 6).map((user) => (
-                <div key={user.id} className="border-t border-line py-3 first:border-t-0 first:pt-0">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-medium text-ink">{user.name ?? user.email}</p>
-                      <p className="text-xs text-slate-500">
-                        {roleLabel(user.role)} · {user.status}
-                      </p>
-                    </div>
-                    <p className="text-sm font-semibold text-ink">{user.creditBalance.toLocaleString()} 积分</p>
-                  </div>
-                  <div className="mt-2 flex gap-2">
-                    <input
-                      type="number"
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-line px-3 text-sm outline-none focus:border-brand-500"
-                      placeholder="+100 / -20"
-                      value={creditAmount[user.id] ?? ""}
-                      onChange={(event) => setCreditAmount((current) => ({ ...current, [user.id]: event.target.value }))}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => adjustCredits(user.id)}
-                      className="rounded-lg border border-line px-3 text-sm font-medium text-brand-700 hover:bg-brand-50"
-                    >
-                      调整
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div className="mb-6 flex flex-wrap gap-2">
+            {views.map((item) => {
+              const active = view === item.id;
+              const count = item.getCount(data.stats);
 
-            <div className="rounded-xl border border-line bg-white p-4 shadow-sm">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Settings2 size={18} className="text-brand-600" />
-                  <h2 className="font-semibold text-ink">系统配置</h2>
-                </div>
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={saveSettings}
-                  disabled={savingSettings}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand-500 px-3 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60"
+                  onClick={() => switchView(item.id)}
+                  className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+                    active ? "premium-gradient text-white shadow-premium" : "border border-line bg-white text-slate-600 hover:text-brand-600"
+                  }`}
                 >
-                  {savingSettings && <Loader2 size={15} className="animate-spin" />}
-                  保存
+                  {item.label}
+                  <span className={active ? "ml-2 text-white/80" : "ml-2 text-slate-400"}>{count.toLocaleString("zh-CN")}</span>
                 </button>
-              </div>
-              <div className="grid gap-3">
-                {dashboard.settings.map((setting) => (
-                  <label key={setting.key} className="grid gap-1">
-                    <span className="text-sm text-slate-500">{setting.label}</span>
-                    <input
-                      className="h-10 rounded-lg border border-line px-3 outline-none focus:border-brand-500"
-                      value={settingValues[setting.key] ?? setting.value}
-                      onChange={(event) =>
-                        setSettingValues((current) => ({ ...current, [setting.key]: event.target.value }))
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
-            </div>
+              );
+            })}
           </div>
-        </section>
 
-        <section className="rounded-xl border border-line bg-white p-4 shadow-sm">
-          <h2 className="mb-4 font-semibold text-ink">生成记录</h2>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="border-b border-line text-slate-500">
-                <tr>
-                  <th className="py-3 font-medium">Prompt</th>
-                  <th className="py-3 font-medium">用户</th>
-                  <th className="py-3 font-medium">消耗</th>
-                  <th className="py-3 font-medium">作者分成</th>
-                  <th className="py-3 font-medium">状态</th>
-                  <th className="py-3 font-medium">时间</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {dashboard.generations.map((item) => (
-                  <tr key={item.id}>
-                    <td className="py-3 text-ink">{item.promptTitle}</td>
-                    <td className="py-3 text-slate-600">{item.user}</td>
-                    <td className="py-3 text-slate-600">{item.costCredits} 积分</td>
-                    <td className="py-3 text-slate-600">{item.creatorShareCredits} 积分</td>
-                    <td className="py-3">
-                      <span className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700">
-                        {generationLabel(item.status)}
-                      </span>
-                    </td>
-                    <td className="py-3 text-slate-500">{formatTime(item.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="mb-6 flex flex-wrap gap-2">
+            {sortOptions.map((item) => {
+              const active = sort === item.id;
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => switchSort(item.id)}
+                  className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+                    active ? "premium-gradient text-white shadow-premium" : "border border-line bg-white text-slate-600 hover:text-brand-600"
+                  }`}
+                  title={item.description}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {loading ? (
+            <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              {Array.from({ length: 8 }).map((_, index) => (
+                <div key={index} className="overflow-hidden rounded-[24px] border border-line bg-white shadow-sm">
+                  <div className="aspect-[4/3] animate-pulse bg-slate-100" />
+                  <div className="space-y-3 p-4">
+                    <div className="h-5 w-4/5 animate-pulse rounded bg-slate-100" />
+                    <div className="h-4 w-2/3 animate-pulse rounded bg-slate-100" />
+                    <div className="h-10 w-full animate-pulse rounded-full bg-slate-100" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : data.prompts.length ? (
+            <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              {data.prompts.map((item) => (
+                <PromptAdminCard key={item.id} item={item} busy={busyPromptId === item.id} updatePrompt={updatePrompt} />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-[22px] border border-dashed border-line bg-mist p-8 text-center text-sm text-slate-500">
+              没有符合条件的模板。
+            </div>
+          )}
+
+          <div className="mt-8 flex flex-col gap-4 border-t border-line pt-5 xl:flex-row xl:items-center xl:justify-between">
+            <p className="text-sm text-slate-500">
+              共 {data.pagination.total.toLocaleString("zh-CN")} 个模板，第 {data.pagination.page.toLocaleString("zh-CN")} / {data.pagination.totalPages.toLocaleString("zh-CN")} 页
+              ，按{sortOptions.find((item) => item.id === sort)?.label ?? "上传时间"}排序
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                disabled={data.pagination.page <= 1}
+                className="h-10 rounded-full border border-line bg-white px-4 text-sm font-bold text-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                上一页
+              </button>
+              {pageNumbers.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setPage(item)}
+                  className={`grid h-10 w-10 place-items-center rounded-full text-sm font-bold ${
+                    item === data.pagination.page ? "premium-gradient text-white shadow-premium" : "border border-line bg-white text-slate-600"
+                  }`}
+                >
+                  {item}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setPage((current) => Math.min(data.pagination.totalPages, current + 1))}
+                disabled={data.pagination.page >= data.pagination.totalPages}
+                className="h-10 rounded-full border border-line bg-white px-4 text-sm font-bold text-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                下一页
+              </button>
+              <form onSubmit={jump} className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={data.pagination.totalPages}
+                  value={jumpPage}
+                  onChange={(event) => setJumpPage(event.target.value)}
+                  className="h-10 w-20 rounded-full border border-line px-3 text-center text-sm outline-none focus:border-brand-500"
+                />
+                <button type="submit" className="h-10 rounded-full border border-line bg-white px-4 text-sm font-bold text-brand-700">
+                  跳转
+                </button>
+              </form>
+            </div>
           </div>
         </section>
       </div>
     </AdminShell>
   );
+}
+
+function PromptAdminCard({
+  item,
+  busy,
+  updatePrompt
+}: {
+  item: AdminPrompt;
+  busy: boolean;
+  updatePrompt: (
+    promptId: string,
+    payload: { publishStatus?: "DRAFT" | "PUBLISHED" | "ARCHIVED"; heroPinned?: boolean; featured?: boolean },
+    successMessage: string
+  ) => void;
+}) {
+  const published = item.publishStatus === "PUBLISHED";
+
+  return (
+    <article className="overflow-hidden rounded-[24px] border border-line bg-white shadow-sm">
+      <div className="relative aspect-[4/3] overflow-hidden bg-slate-100">
+        <Image src={item.image} alt={item.title} fill sizes="(max-width: 768px) 50vw, 25vw" className="object-cover" />
+        <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+          <span className={`rounded-full px-3 py-1.5 text-xs font-bold backdrop-blur ${published ? "bg-success-500 text-white" : "bg-white/90 text-slate-600"}`}>
+            {publishLabel(item.publishStatus)}
+          </span>
+          {item.isHeroPinned && <span className="rounded-full bg-ink/82 px-3 py-1.5 text-xs font-bold text-white backdrop-blur">首页右侧</span>}
+          {item.isFeatured && <span className="rounded-full bg-brand-500 px-3 py-1.5 text-xs font-bold text-white backdrop-blur">热门精选</span>}
+        </div>
+      </div>
+      <div className="space-y-4 p-4">
+        <div>
+          <h3 className="line-clamp-2 min-h-12 text-base font-black leading-6 text-ink">{item.title}</h3>
+          <p className="mt-2 text-sm text-slate-500">{item.author} · {item.category}</p>
+        </div>
+        <div className="grid grid-cols-4 gap-2 text-xs">
+          <div className="rounded-[16px] bg-mist p-3">
+            <p className="text-slate-400">消耗</p>
+            <p className="mt-1 font-bold text-ink">{item.costCredits}</p>
+          </div>
+          <div className="rounded-[16px] bg-mist p-3">
+            <p className="text-slate-400">使用</p>
+            <p className="mt-1 font-bold text-ink">{item.usageCount.toLocaleString("zh-CN")}</p>
+          </div>
+          <div className="rounded-[16px] bg-mist p-3">
+            <p className="text-slate-400">收藏</p>
+            <p className="mt-1 font-bold text-ink">{item.likeCount.toLocaleString("zh-CN")}</p>
+          </div>
+          <div className="rounded-[16px] bg-mist p-3">
+            <p className="text-slate-400">审核</p>
+            <p className="mt-1 font-bold text-ink">{reviewLabel(item.reviewStatus)}</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              updatePrompt(
+                item.id,
+                { publishStatus: published ? "ARCHIVED" : "PUBLISHED" },
+                published ? "模板已下架" : "模板已上架"
+              )
+            }
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-line bg-white text-xs font-bold text-slate-700 transition hover:text-brand-600 disabled:opacity-60"
+          >
+            {busy ? <Loader2 size={15} className="animate-spin" /> : published ? <EyeOff size={15} /> : <Eye size={15} />}
+            {published ? "下架" : "上架"}
+          </button>
+          <Link
+            href={`/prompts/${item.slug}`}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-line bg-white text-xs font-bold text-slate-700 transition hover:text-brand-600"
+          >
+            <ExternalLink size={15} />
+            查看
+          </Link>
+          <button
+            type="button"
+            disabled={busy || !published}
+            onClick={() =>
+              updatePrompt(
+                item.id,
+                { heroPinned: !item.isHeroPinned },
+                item.isHeroPinned ? "已取消首页右侧置顶" : "已加入首页右侧大图"
+              )
+            }
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-line bg-white text-xs font-bold text-slate-700 transition hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Pin size={15} />
+            {item.isHeroPinned ? "取消置顶" : "置顶首页"}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !published}
+            onClick={() =>
+              updatePrompt(
+                item.id,
+                { featured: !item.isFeatured },
+                item.isFeatured ? "已取消热门精选" : "已加入热门精选"
+              )
+            }
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-line bg-white text-xs font-bold text-slate-700 transition hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Star size={15} />
+            {item.isFeatured ? "取消精选" : "热门精选"}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function paginationWindow(page: number, totalPages: number) {
+  const start = Math.max(1, page - 2);
+  const end = Math.min(totalPages, page + 2);
+  return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+}
+
+function publishLabel(status: string) {
+  const labels: Record<string, string> = {
+    DRAFT: "待上架",
+    PUBLISHED: "已上架",
+    ARCHIVED: "已下架"
+  };
+
+  return labels[status] ?? status;
 }
 
 function reviewLabel(status: string) {
@@ -415,42 +473,4 @@ function reviewLabel(status: string) {
   };
 
   return labels[status] ?? status;
-}
-
-function publishLabel(status: string) {
-  const labels: Record<string, string> = {
-    DRAFT: "草稿",
-    PUBLISHED: "已上架",
-    ARCHIVED: "已归档"
-  };
-
-  return labels[status] ?? status;
-}
-
-function generationLabel(status: string) {
-  const labels: Record<string, string> = {
-    PENDING: "待处理",
-    PROCESSING: "生成中",
-    SUCCEEDED: "成功",
-    FAILED: "失败",
-    REFUNDED: "已退款"
-  };
-
-  return labels[status] ?? status;
-}
-
-function roleLabel(role: string) {
-  const labels: Record<string, string> = {
-    USER: "普通用户",
-    DEVELOPER: "开发者",
-    ADMIN: "管理员"
-  };
-
-  return labels[role] ?? role;
-}
-
-function formatTime(value: string | Date) {
-  if (value instanceof Date) return value.toLocaleString("zh-CN");
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN");
 }

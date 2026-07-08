@@ -92,13 +92,13 @@ export default function LoginPage() {
 
           <form action={submitAccount} className="mt-6 space-y-4">
             <label className="block">
-              <span className="text-sm font-medium text-ink">邮箱</span>
+              <span className="text-sm font-medium text-ink">{authMode === "login" ? "账号" : "邮箱"}</span>
               <input
                 name="email"
-                type="email"
+                type={authMode === "login" ? "text" : "email"}
                 required
                 className="mt-2 h-11 w-full rounded-lg border border-line bg-white px-3 text-sm outline-none transition focus:border-brand-300 focus:ring-2 focus:ring-brand-100"
-                placeholder="you@example.com"
+                placeholder={authMode === "login" ? "admin / you@example.com" : "you@example.com"}
               />
             </label>
 

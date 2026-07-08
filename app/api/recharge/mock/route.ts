@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/authz";
-import { createMockRecharge } from "@/lib/recharge-service";
+import { completeMockPaymentOrder, createPaymentOrder } from "@/lib/recharge-service";
 
 const rechargeSchema = z.object({
   packageId: z.string().min(1)
@@ -11,8 +11,8 @@ export async function POST(request: Request) {
   const auth = await requireUser();
   if (!auth.ok) return auth.response;
 
-  if (!auth.context.userId || auth.context.role === "USER") {
-    return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+  if (!auth.context.userId) {
+    return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
 
   const parsed = rechargeSchema.safeParse(await request.json());
@@ -22,8 +22,12 @@ export async function POST(request: Request) {
   }
 
   try {
-    const recharge = await createMockRecharge({
+    const order = await createPaymentOrder({
       packageId: parsed.data.packageId,
+      userId: auth.context.userId
+    });
+    const recharge = await completeMockPaymentOrder({
+      orderId: order.id,
       userId: auth.context.userId
     });
 

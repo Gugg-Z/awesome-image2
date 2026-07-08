@@ -13,6 +13,7 @@ export type PromptItem = {
   author: string;
   uses: number;
   likes: number;
+  favorited?: boolean;
   status: "published" | "pending" | "rejected";
   aspectRatio?: number;
   displayMode?: "cover" | "contain" | "long" | "grid" | "poster";

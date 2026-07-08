@@ -1,315 +1,331 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import Link from "next/link";
-import { ChevronDown, Filter, Search, UserCircle } from "lucide-react";
-import { Masonry } from "masonic";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import { Filter, Loader2, Search, SlidersHorizontal, Sparkles } from "lucide-react";
 import { SiteHeader } from "@/components/site-header";
 import { PromptCard } from "@/components/prompt-card";
 import { PromptPreviewDialog } from "@/components/prompt-preview-dialog";
-import type { PromptItem } from "@/lib/prompt-types";
+import type { PromptItem } from "@/lib/mock-data";
 import { fetchPrompts } from "@/lib/prompt-client";
+import type { PromptSort } from "@/lib/prompt-service";
 
-const EXPLORE_PAGE_SIZE = 24;
-const EXPLORE_SKELETON_COUNT = 12;
-const COLLAPSED_CATEGORY_COUNT = 8;
-const skeletonHeights = [280, 360, 320, 420, 300, 380];
+const pageSize = 120;
+
+const sectionMotion = {
+  hidden: { opacity: 0, y: 40 },
+  visible: { opacity: 1, y: 0 }
+};
+
+const sortOptions: Array<{ id: PromptSort; label: string; summary: string }> = [
+  { id: "hot", label: "使用最多", summary: "按使用次数排序" },
+  { id: "favorites", label: "收藏最多", summary: "按收藏数排序" },
+  { id: "latest", label: "最新上传", summary: "按上传时间排序" }
+];
 
 export function ExploreContent() {
   const searchParams = useSearchParams();
-  const sort = searchParams.get("sort") === "latest" ? "latest" : "hot";
-  const [query, setQuery] = useState(() => searchParams.get("tag") ?? "");
-  const [category, setCategory] = useState(() => searchParams.get("category") ?? "全部");
+  const [draftQuery, setDraftQuery] = useState("");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("全部");
+  const [sort, setSort] = useState<PromptSort>(() => normalizeExploreSort(searchParams.get("sort")));
   const [items, setItems] = useState<PromptItem[]>([]);
-  const [availableCategories, setAvailableCategories] = useState<string[]>(["全部"]);
-  const [loadingPrompts, setLoadingPrompts] = useState(true);
+  const [availableCategories, setAvailableCategories] = useState(["全部"]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const [selectedPrompt, setSelectedPrompt] = useState<PromptItem | null>(null);
-  const [categoriesExpanded, setCategoriesExpanded] = useState(false);
-  const [categoryBarStuck, setCategoryBarStuck] = useState(false);
-  const categoryBarWasStuckRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const requestIdRef = useRef(0);
 
   useEffect(() => {
-    setCategory(searchParams.get("category") ?? "全部");
-    setQuery(searchParams.get("tag") ?? "");
+    const urlCategory = searchParams.get("category") ?? "全部";
+    const urlQuery = searchParams.get("q") ?? searchParams.get("tag") ?? "";
+
+    setCategory(urlCategory);
+    setDraftQuery(urlQuery);
+    setQuery(urlQuery);
+    setSort(normalizeExploreSort(searchParams.get("sort")));
   }, [searchParams]);
 
-  const loadPrompts = useCallback(
-    async (cursor: string | null, mode: "reset" | "append") => {
-      const requestId = mode === "reset" ? requestIdRef.current + 1 : requestIdRef.current;
-      requestIdRef.current = requestId;
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setQuery(draftQuery.trim());
+    }, 280);
 
-      if (mode === "reset") {
-        setLoadingPrompts(true);
-        setLoadingMore(false);
-        setItems([]);
-        setNextCursor(null);
-        setHasMore(true);
-      } else {
-        setLoadingMore(true);
-      }
+    return () => window.clearTimeout(timer);
+  }, [draftQuery]);
 
-      try {
-        const data = await fetchPrompts({
-          category: category === "全部" ? undefined : category,
-          query: query || undefined,
-          sort,
-          limit: EXPLORE_PAGE_SIZE,
-          cursor
-        });
+  useEffect(() => {
+    let cancelled = false;
 
-        if (requestIdRef.current !== requestId) return;
+    setLoading(true);
+    setLoadFailed(false);
+    setLoadMoreFailed(false);
+    setItems([]);
 
-        setItems((current) => (mode === "reset" ? data.prompts : mergePrompts(current, data.prompts)));
-        setNextCursor(data.nextCursor ?? null);
+    fetchPrompts({
+      category: category === "全部" ? undefined : category,
+      query: query || undefined,
+      sort,
+      limit: pageSize,
+      offset: 0
+    })
+      .then((data) => {
+        if (cancelled) return;
+        setItems(data.prompts);
+        setTotalCount(data.total ?? data.prompts.length);
         setHasMore(Boolean(data.hasMore));
-
         if (data.categories?.length) {
           setAvailableCategories(data.categories);
         }
-      } catch {
-        if (requestIdRef.current !== requestId) return;
-
-        setItems((current) => (mode === "reset" ? [] : current));
-        setNextCursor(null);
-        setHasMore(false);
-      } finally {
-        if (requestIdRef.current !== requestId) return;
-        setLoadingPrompts(false);
-        setLoadingMore(false);
-      }
-    },
-    [category, query, sort]
-  );
-
-  useEffect(() => {
-    loadPrompts(null, "reset");
-  }, [loadPrompts]);
-
-  useEffect(() => {
-    const updateCategoryBar = () => {
-      const nextStuck = window.scrollY > 170;
-      setCategoryBarStuck(nextStuck);
-
-      if (nextStuck && !categoryBarWasStuckRef.current) {
-        setCategoriesExpanded(false);
-      }
-
-      categoryBarWasStuckRef.current = nextStuck;
-    };
-
-    updateCategoryBar();
-    window.addEventListener("scroll", updateCategoryBar, { passive: true });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setItems([]);
+        setLoadFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
 
     return () => {
-      window.removeEventListener("scroll", updateCategoryBar);
+      cancelled = true;
     };
-  }, []);
+  }, [category, query, sort]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || loading || !hasMore) return;
+
+    setLoadingMore(true);
+    setLoadMoreFailed(false);
+
+    try {
+      const data = await fetchPrompts({
+        category: category === "全部" ? undefined : category,
+        query: query || undefined,
+        sort,
+        limit: pageSize,
+        offset: items.length
+      });
+
+      setItems((current) => {
+        const existingIds = new Set(current.map((item) => item.id));
+        const nextItems = data.prompts.filter((item) => !existingIds.has(item.id));
+        return [...current, ...nextItems];
+      });
+      setTotalCount(data.total ?? totalCount);
+      setHasMore(Boolean(data.hasMore));
+      if (data.categories?.length) {
+        setAvailableCategories(data.categories);
+      }
+    } catch {
+      setLoadMoreFailed(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [category, hasMore, items.length, loading, loadingMore, query, sort, totalCount]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || loadingPrompts || loadingMore || !hasMore || !nextCursor) return;
+    if (!sentinel || loading || loadingMore || !hasMore) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          loadPrompts(nextCursor, "append");
+        if (entries[0]?.isIntersecting) {
+          void loadMore();
         }
       },
-      { rootMargin: "720px 0px" }
+      { rootMargin: "900px 0px 900px 0px" }
     );
 
     observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loadMore, loading, loadingMore]);
 
-    return () => {
-      observer.disconnect();
-    };
-  }, [hasMore, loadPrompts, loadingMore, loadingPrompts, nextCursor]);
-
-  const renderPromptCard = useCallback(
-    ({ data }: { data: PromptItem }) => (
-      <div className="pb-4">
-        <PromptCard prompt={data} onOpen={setSelectedPrompt} />
-      </div>
-    ),
-    []
-  );
-
-  const itemKey = useCallback((prompt: PromptItem) => prompt.id, []);
-  const isEmpty = !loadingPrompts && items.length === 0;
-  const hasHiddenCategories = availableCategories.length > COLLAPSED_CATEGORY_COUNT;
-  const collapsedCategories = availableCategories.slice(0, COLLAPSED_CATEGORY_COUNT);
-  const visibleCategories =
-    categoriesExpanded || !hasHiddenCategories
-      ? availableCategories
-      : collapsedCategories.includes(category)
-        ? collapsedCategories
-        : [...collapsedCategories.slice(0, COLLAPSED_CATEGORY_COUNT - 1), category];
+  function switchSort(nextSort: PromptSort) {
+    setSort(nextSort);
+    const params = new URLSearchParams(window.location.search);
+    params.set("sort", nextSort);
+    window.history.replaceState(null, "", `/explore?${params.toString()}`);
+  }
 
   return (
     <div className="min-h-screen bg-mist">
-      <SiteHeader hidden={categoryBarStuck} />
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        <section className="mb-5 rounded-xl border border-line bg-white p-4 shadow-sm sm:p-5">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <SiteHeader />
+      <main className="mx-auto max-w-[1760px] px-5 py-8 sm:px-8">
+        <motion.section
+          initial="hidden"
+          animate="visible"
+          variants={sectionMotion}
+          transition={{ duration: 0.6, ease: "easeOut" }}
+          className="relative mb-8 overflow-hidden rounded-[32px] border border-white/72 bg-white/82 p-6 shadow-soft backdrop-blur-2xl sm:p-8 lg:p-10"
+        >
+          <div className="premium-mesh absolute inset-0 -z-10 opacity-60" />
+          <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_460px] lg:items-end">
             <div>
-              <p className="text-sm font-medium text-brand-700">完整图库</p>
-              <h1 className="mt-1 text-2xl font-semibold text-ink">浏览全部 Prompt</h1>
-              <p className="mt-2 text-sm leading-6 text-slate-500">
-                按分类、关键词和热门程度继续探索。复杂长图会优先完整预览，详情页可查看完整原图。
+              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/76 bg-white/78 px-4 py-2 text-sm font-bold text-brand-600 shadow-sm backdrop-blur-xl">
+                <Sparkles size={16} />
+                完整图库
+              </div>
+              <h1 className="max-w-4xl text-4xl font-black leading-tight text-ink sm:text-5xl lg:text-6xl">
+                浏览全部 Prompt
+              </h1>
+              <p className="mt-4 max-w-3xl text-base leading-8 text-slate-600 sm:text-lg">
+                按真实数据库分类、关键词和热度继续探索。复杂长图会优先完整预览，详情页可查看完整原图并生成同款。
               </p>
             </div>
-            <div className="flex h-11 w-full items-center rounded-lg border border-line bg-mist px-3 lg:w-96">
-              <Search size={18} className="text-slate-400" />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                className="ml-2 w-full bg-transparent text-sm outline-none placeholder:text-slate-400"
-                placeholder="搜索 prompt、风格、场景..."
-              />
+
+            <div className="space-y-3">
+              <div className="flex h-14 items-center rounded-full border border-line bg-white/86 px-4 shadow-sm backdrop-blur-xl">
+                <Search size={20} className="text-slate-400" />
+                <input
+                  value={draftQuery}
+                  onChange={(event) => setDraftQuery(event.target.value)}
+                  className="ml-3 w-full bg-transparent text-sm outline-none placeholder:text-slate-400"
+                  placeholder="搜索 prompt、风格、场景..."
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 rounded-full border border-line bg-white/70 p-1 shadow-sm backdrop-blur-xl">
+                {sortOptions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => switchSort(item.id)}
+                    className={`flex-1 rounded-full px-4 py-2.5 text-center text-sm font-bold transition ${
+                      sort === item.id ? "premium-gradient text-white shadow-premium" : "text-slate-600 hover:bg-white"
+                    }`}
+                    title={item.summary}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </section>
+        </motion.section>
 
-        <section>
-          <div
-            className={`sticky z-30 mb-5 transition-all duration-300 ${
-              categoryBarStuck ? "top-3" : "top-16"
-            }`}
-          >
-            <div className="flex items-start gap-2 transition-all duration-300">
-              <div
-                className={`min-w-0 flex-1 border border-line bg-white/95 backdrop-blur transition-all duration-300 ${
-                  categoryBarStuck
-                    ? "rounded-full px-2.5 py-2 shadow-lg"
-                    : "rounded-2xl px-3 py-3 shadow-sm"
-                } ${categoriesExpanded ? "rounded-2xl" : ""}`}
-              >
-                <div
-                  className={`flex flex-wrap items-center gap-2 overflow-hidden transition-[max-height] duration-300 ${
-                    categoriesExpanded ? "max-h-80 overflow-y-auto pr-1 scrollbar-clean" : "max-h-9"
-                  }`}
-                >
-                  <span
-                    className={`grid shrink-0 place-items-center rounded-full bg-mist text-brand-700 transition-all ${
-                      categoryBarStuck ? "h-7 w-7" : "h-8 w-8"
-                    }`}
-                  >
-                    <Filter size={16} />
-                  </span>
-                  {visibleCategories.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      onClick={() => setCategory(item)}
-                      className={`shrink-0 rounded-full border text-sm font-medium transition ${
-                        category === item
-                          ? "border-ink bg-ink text-white shadow-sm"
-                          : "border-line bg-mist/70 text-slate-600 hover:border-brand-100 hover:bg-brand-50 hover:text-brand-700"
-                      } ${categoryBarStuck ? "px-3 py-1.5" : "px-3.5 py-2"}`}
-                    >
-                      {item}
-                    </button>
-                  ))}
-                  {hasHiddenCategories && (
-                    <button
-                      type="button"
-                      onClick={() => setCategoriesExpanded((current) => !current)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border border-brand-100 bg-brand-50 text-sm font-semibold text-brand-700 transition hover:bg-brand-100 ${
-                        categoryBarStuck ? "px-3 py-1.5" : "px-3.5 py-2"
-                      }`}
-                      aria-expanded={categoriesExpanded}
-                    >
-                      {categoriesExpanded ? "收起" : "展开"}
-                      <ChevronDown
-                        size={15}
-                        className={`transition-transform ${categoriesExpanded ? "rotate-180" : ""}`}
-                      />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <Link
-                href="/account"
-                aria-label="个人中心"
-                className={`grid shrink-0 place-items-center rounded-full border border-line bg-white/95 text-ink shadow-lg backdrop-blur transition-all duration-300 hover:border-brand-100 hover:bg-brand-50 hover:text-brand-700 ${
-                  categoryBarStuck
-                    ? "h-12 w-12 translate-x-0 opacity-100"
-                    : "h-12 w-0 translate-x-4 overflow-hidden border-transparent opacity-0"
+        <motion.section
+          initial="hidden"
+          animate="visible"
+          variants={sectionMotion}
+          transition={{ duration: 0.6, delay: 0.08, ease: "easeOut" }}
+          className="mb-6 rounded-[28px] border border-line bg-white/78 p-4 shadow-soft backdrop-blur-xl"
+        >
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-black text-ink">
+              <SlidersHorizontal size={18} className="text-brand-500" />
+              分类筛选
+            </div>
+            <p className="text-sm text-slate-500">
+              {loading
+                ? "正在加载 Prompt"
+                : `共 ${totalCount.toLocaleString("zh-CN")} 个，已展示 ${items.length.toLocaleString("zh-CN")} 个，按${
+                    sortOptions.find((item) => item.id === sort)?.label ?? "使用最多"
+                  }排序`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Filter size={17} className="shrink-0 text-slate-400" />
+            {availableCategories.map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setCategory(item)}
+                aria-pressed={category === item}
+                className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold transition ${
+                  category === item
+                    ? "premium-gradient text-white shadow-premium"
+                    : "border border-line bg-white text-slate-600 hover:border-brand-100 hover:text-brand-600 hover:shadow-sm"
                 }`}
               >
-                <UserCircle size={22} />
-              </Link>
-            </div>
+                {item}
+              </button>
+            ))}
           </div>
+        </motion.section>
 
-          {loadingPrompts ? (
-            <div className="masonry columns-2 md:columns-3 xl:columns-4">
-              {Array.from({ length: EXPLORE_SKELETON_COUNT }).map((_, index) => (
-                <ExplorePromptSkeleton key={index} height={skeletonHeights[index % skeletonHeights.length]} />
-              ))}
-            </div>
-          ) : isEmpty ? (
-            <div className="rounded-xl border border-dashed border-line bg-white p-10 text-center text-sm text-slate-500">
-              没有找到匹配的 Prompt
-            </div>
-          ) : (
-            <>
-              <Masonry
-                items={items}
-                render={renderPromptCard}
-                itemKey={itemKey}
-                columnGutter={16}
-                columnWidth={260}
-                overscanBy={2}
-              />
-              <div ref={sentinelRef} className="h-12" aria-hidden="true" />
-              <div className="flex min-h-12 items-center justify-center pb-2 text-sm text-slate-500">
-                {loadingMore ? "正在加载更多 Prompt..." : hasMore ? "继续下滑加载更多" : "已经到底了"}
+        {loading ? (
+          <div className="masonry columns-2 md:columns-4 2xl:columns-6">
+            {Array.from({ length: 18 }).map((_, index) => (
+              <ExplorePromptSkeleton key={index} index={index} />
+            ))}
+          </div>
+        ) : loadFailed ? (
+          <div className="rounded-[24px] border border-dashed border-line bg-white p-8 text-sm text-slate-500 shadow-soft">
+            Prompt 加载失败，请稍后重试。
+          </div>
+        ) : (
+          <>
+            {items.length ? (
+              <motion.div
+                initial="hidden"
+                animate="visible"
+                variants={{ hidden: {}, visible: { transition: { staggerChildren: 0.035 } } }}
+                className="masonry columns-2 md:columns-4 2xl:columns-6"
+              >
+                {items.map((prompt) => (
+                  <PromptCard key={prompt.id} prompt={prompt} onOpen={setSelectedPrompt} />
+                ))}
+              </motion.div>
+            ) : (
+              <div className="rounded-[24px] border border-dashed border-line bg-white p-8 text-sm text-slate-500 shadow-soft">
+                没有找到符合条件的 Prompt。
               </div>
-            </>
-          )}
-        </section>
+            )}
+
+            <div ref={sentinelRef} className="h-12" />
+
+            {hasMore && (
+              <div className="mt-3 flex flex-col items-center gap-3 pb-10">
+                <div className="inline-flex h-12 items-center gap-2 rounded-full border border-line bg-white/84 px-5 text-sm font-bold text-slate-600 shadow-soft backdrop-blur-xl">
+                  {loadingMore ? <Loader2 size={17} className="animate-spin text-brand-500" /> : <Sparkles size={17} className="text-brand-500" />}
+                  {loadingMore
+                    ? "正在加载更多..."
+                    : `继续滚动加载，剩余 ${(totalCount - items.length).toLocaleString("zh-CN")} 个`}
+                </div>
+                {loadMoreFailed && (
+                  <button
+                    type="button"
+                    onClick={() => void loadMore()}
+                    className="rounded-full border border-line bg-white px-4 py-2 text-sm font-bold text-brand-600 shadow-sm"
+                  >
+                    自动加载失败，点击重试
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
       </main>
       <PromptPreviewDialog prompt={selectedPrompt} onClose={() => setSelectedPrompt(null)} />
     </div>
   );
 }
 
-function mergePrompts(current: PromptItem[], incoming: PromptItem[]) {
-  const seen = new Set(current.map((item) => item.id));
-  const merged = [...current];
-
-  for (const item of incoming) {
-    if (!seen.has(item.id)) {
-      seen.add(item.id);
-      merged.push(item);
-    }
-  }
-
-  return merged;
+function normalizeExploreSort(value: string | null): PromptSort {
+  if (value === "uses") return "hot";
+  if (value === "latest" || value === "favorites") return value;
+  return "hot";
 }
 
-function ExplorePromptSkeleton({ height }: { height: number }) {
+function ExplorePromptSkeleton({ index }: { index: number }) {
+  const aspectRatios = [0.78, 0.68, 1, 0.58, 0.82, 0.72];
+
   return (
-    <article className="masonry-item overflow-hidden rounded-lg border border-line bg-white shadow-sm">
-      <div className="animate-pulse">
-        <div className="bg-slate-100" style={{ height }} />
-        <div className="space-y-3 p-4">
-          <div className="h-4 w-3/4 rounded bg-slate-100" />
-          <div className="flex gap-2">
-            <div className="h-6 w-14 rounded-full bg-slate-100" />
-            <div className="h-6 w-16 rounded-full bg-slate-100" />
-          </div>
-          <div className="h-px bg-line" />
-          <div className="h-4 w-20 rounded bg-slate-100" />
+    <article className="masonry-item overflow-hidden rounded-[24px] border border-line bg-white shadow-soft">
+      <div className="animate-pulse bg-slate-100" style={{ aspectRatio: aspectRatios[index % aspectRatios.length], maxHeight: 520 }} />
+      <div className="space-y-3 p-4">
+        <div className="h-4 w-4/5 animate-pulse rounded bg-slate-100" />
+        <div className="flex gap-2">
+          <div className="h-6 w-16 animate-pulse rounded-full bg-slate-100" />
+          <div className="h-6 w-14 animate-pulse rounded-full bg-slate-100" />
         </div>
+        <div className="h-px bg-line" />
+        <div className="h-9 w-full animate-pulse rounded-full bg-slate-100" />
       </div>
     </article>
   );

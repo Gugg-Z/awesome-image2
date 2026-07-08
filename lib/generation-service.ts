@@ -1,6 +1,12 @@
 import { prisma } from "@/lib/prisma";
 import { getPromptById } from "@/lib/prompt-service";
 import { generatePromptImage } from "@/lib/image-provider";
+import {
+  type GenerationProviderName,
+  generationProviderMeta,
+  getEnabledGenerationChannels,
+  providerFromModel
+} from "@/lib/generation-channels";
 
 const defaultCreatorShareRate = 0.2;
 const terminalStatuses = new Set(["SUCCEEDED", "FAILED", "REFUNDED"]);
@@ -15,6 +21,7 @@ export type GenerateFromPromptResult = {
   provider: string;
   providerModel: string;
   errorMessage?: string;
+  channelMessages?: string[];
 };
 
 export class InsufficientCreditsError extends Error {
@@ -34,6 +41,8 @@ export async function createImageGenerationJob(input: {
   userId?: string;
   promptText?: string;
   size?: string;
+  provider?: GenerationProviderName;
+  channelId?: string;
 }): Promise<GenerateFromPromptResult> {
   const prompt = await getPromptById(input.promptId);
 
@@ -69,21 +78,26 @@ export async function createImageGenerationJob(input: {
       throw new Error("Prompt record not found");
     }
 
+    const requestedProvider = input.provider ?? providerFromModel(prompt.model);
+    const initialProviderModel = await getInitialProviderModel(requestedProvider, prompt.model, input.channelId);
+
     const generation = await prisma.imageGeneration.create({
       data: {
         userId: user.id,
         promptId: promptRecord.id,
         status: "PROCESSING",
         costCredits: prompt.cost,
-        provider: process.env.IMAGE_BASE_URL && process.env.IMAGE_API_KEY ? "image-api" : "openai",
-        providerModel: process.env.OPENAI_IMAGE_MODEL ?? prompt.model,
+        provider: requestedProvider,
+        providerModel: initialProviderModel,
         startedAt: new Date(),
         requestPayload: {
           prompt: prompt.prompt,
           promptOverride: input.promptText,
           negativePrompt: prompt.negativePrompt,
           ratio: prompt.ratio,
-          size: input.size
+          size: input.size,
+          provider: requestedProvider,
+          channelId: input.channelId
         }
       }
     });
@@ -103,7 +117,9 @@ export async function createImageGenerationJob(input: {
       promptId: input.promptId,
       userId: user.id,
       promptText: input.promptText,
-      size: input.size
+      size: input.size,
+      provider: requestedProvider,
+      channelId: input.channelId
     };
 
     if (process.env.IMAGE_GENERATION_ASYNC !== "true") {
@@ -129,6 +145,8 @@ export async function completeImageGenerationJob(input: {
   userId: string;
   promptText?: string;
   size?: string;
+  provider?: GenerationProviderName;
+  channelId?: string;
 }) {
   const prompt = await getPromptById(input.promptId);
 
@@ -156,7 +174,9 @@ export async function completeImageGenerationJob(input: {
     const providerResult = await generatePromptImage({
       prompt,
       promptText: input.promptText,
-      size: input.size
+      size: input.size,
+      provider: input.provider,
+      channelId: input.channelId
     });
     const providerFinishedMs = Date.now();
     const assetStartedMs = Date.now();
@@ -232,7 +252,8 @@ export async function completeImageGenerationJob(input: {
               providerCallMs: providerFinishedMs - providerStartedMs,
               assetPersistMs: assetFinishedMs - assetStartedMs,
               dbUpdateStartedAt: new Date(dbUpdateStartedMs).toISOString()
-            }
+            },
+            _channelMessages: providerResult.channelMessages ?? []
           },
           completedAt: new Date()
         }
@@ -322,7 +343,8 @@ export async function getImageGenerationForUser(input: {
     resultImageUrl: generation.resultAsset?.publicUrl ?? undefined,
     provider: generation.provider,
     providerModel: generation.providerModel,
-    errorMessage: generation.errorMessage ?? undefined
+    errorMessage: generation.errorMessage ?? undefined,
+    channelMessages: extractChannelMessages(generation.requestPayload)
   };
 }
 
@@ -346,6 +368,8 @@ function queueGenerationCompletion(input: {
   userId: string;
   promptText?: string;
   size?: string;
+  provider?: GenerationProviderName;
+  channelId?: string;
 }) {
   void completeImageGenerationJob(input).catch((error) => {
     console.error("Background image generation failed", error);
@@ -355,4 +379,18 @@ function queueGenerationCompletion(input: {
 function getCreatorShareCredits(costCredits: number, authorId: string | null, userId: string) {
   if (!authorId || authorId === userId) return 0;
   return Math.floor(costCredits * defaultCreatorShareRate);
+}
+
+async function getInitialProviderModel(provider: GenerationProviderName, promptModel?: string, channelId?: string) {
+  const channels = await getEnabledGenerationChannels(provider);
+  const selectedChannel = channelId ? channels.find((channel) => channel.id === channelId) ?? channels[0] : channels[0];
+
+  return selectedChannel?.model ?? (providerFromModel(promptModel) === provider ? promptModel : undefined) ?? generationProviderMeta[provider].defaultModel;
+}
+
+function extractChannelMessages(payload: unknown) {
+  if (!payload || typeof payload !== "object" || !("_channelMessages" in payload)) return undefined;
+  const messages = (payload as { _channelMessages?: unknown })._channelMessages;
+  if (!Array.isArray(messages)) return undefined;
+  return messages.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 }
